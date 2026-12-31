@@ -32,11 +32,11 @@ function toast(m, { undo, err, ms } = {}) {
   hush(); place(); T.textContent = '';
   tt = setTimeout(() => {
     place(); T.textContent = m; T.classList.add('on'); tt = setTimeout(hush, ms || (undo || err ? 10000 : Math.min(9000, Math.max(4000, m.length * 80))));
-    if (undo) { const b = document.createElement('button'); b.textContent = 'Deshacer'; b.onclick = () => { st = undo; if (save()) toast('Deshecho'); render(); }; T.append(b); }
+    if (undo) { const b = document.createElement('button'); b.textContent = 'Deshacer'; b.onclick = () => { document.querySelectorAll('dialog[open]').forEach(d => d.close()); st = undo; if (save()) toast('Deshecho'); render(); }; T.append(b); }
   }, 100);
 }
 // Hace un cambio y deja 10 segundos para deshacerlo.
-function undoable(m, change) { const undo = isFirst() ? null : structuredClone(st); change(); const done = save(); if (done) toast(m, { undo }); render(); return done; }
+function undoable(m, change) { const undo = isFirst() ? null : structuredClone(st); change(); const done = save(); if (done) toast(m, { undo }); else if (undo) st = undo; render(); return done; }
 const open = id => { const d = $(id); if (!d.open) d.showModal(); d.setAttribute('aria-label', d.querySelector('h2')?.textContent || 'Confirmar'); place(); };
 document.querySelectorAll('dialog').forEach(d => d.addEventListener('close', place));
 // Error junto al campo que hay que corregir.
@@ -47,9 +47,9 @@ function fail(id, m) {
   e.focus(); s.scrollIntoView({ block: 'nearest' });
 }
 const head = (t, id) => `<div class="dh"><h2>${t}</h2><button data-close="${id}">Cerrar</button></div>`;
-function ask(text, yes, label = 'Borrar') {
+function ask(text, yes, label = 'Borrar', no = 'Cancelar') {
   $('ask').onclick = null;
-  $('ask').innerHTML = `<div class="dc" style="padding-top:20px"><p>${esc(text)}</p><div class="row"><button class="g" data-close="ask">Cancelar</button><button class="g main" id="yes">${label}</button></div></div>`;
+  $('ask').innerHTML = `<div class="dc" style="padding-top:20px"><p>${esc(text)}</p><div class="row"><button class="g" data-close="ask">${no}</button><button class="g main" id="yes">${label}</button></div></div>`;
   $('yes').onclick = () => { $('ask').close(); yes(); }; open('ask');
 }
 
@@ -65,7 +65,7 @@ function viewHoy() {
   <div class="bar" style="margin-top:10px"><i style="width:${Math.min(100, t.k / p.k * 100)}%"></i></div>
   <div class="mac">${m('Proteína', t.p, p.p)}${m('Hidratos', t.c, p.c)}${m('Grasa', t.f, p.f)}</div>
   <p style="margin-top:14px;font-size:.9375rem">${p.state === 'before' ? `Puedes ir probando: el plan empieza el ${L.fmtDate(p.a, { day: 'numeric', month: 'long' })}.` : esc(p.n) + (gym ? ', ' + gym.toLowerCase() : '')}</p></div></header>
-  <div class="pad">${backupDue() ? '<button class="warn wide" data-act="export">Llevas más de dos semanas sin copia de seguridad. Toca para guardarla.</button>' : ''}${firstSteps()}
+  <div class="pad">${backupDue() ? '<button class="warn wide" data-act="export">Llevas más de dos semanas sin copia de seguridad. Toca para guardarla.</button>' : ''}${sendNote()}${firstSteps()}
   ${canLog && st.menu && untouched(date).length > 1 ? `<button class="main wide" data-act="menuadd" data-date="${date}">Apuntar ${items.length ? 'el resto del menú' : 'todo el menú del día'}</button>` : ''}${MEALS.map((n, i) => {
     const e = items.filter(x => x.m === i), todo = due.filter(x => x.m === i), y = (st.days[L.addDays(date, -1)] || []).some(x => x.m === i);
     return `<section class="meal"${i ? '' : ' style="border:0;padding-top:0"'}><div class="row"><h2>${n}</h2>${e.length ? `<span class="soft">${K(L.total(e).k)} kcal</span>` : ''}<button data-act="add" data-m="${i}" aria-label="Apuntar en ${n}">+</button></div>
@@ -73,6 +73,11 @@ function viewHoy() {
     ${todo.length ? `<p>Toca: ${esc(todo.map(x => x.n).join(' y '))}</p>${canLog ? `<button class="link" data-act="menuadd" data-date="${date}" data-m="${i}">Apuntar el menú</button>` : ''}` : ''}
     ${e.length ? `<button class="link" data-act="savemeal" data-m="${i}">Guardar como comida</button>` : `${y ? `<button class="link" data-act="copy" data-m="${i}">Repetir lo de ${date === today() ? 'ayer' : 'el día anterior'}</button>` : ''}`}</section>`;
   }).join('')}</div>`;
+}
+// Aviso para volver a mandar las calorías a quien cocina.
+function sendNote(first = false) {
+  const s = L.needsSend(st); if (!s || s === 'nunca' && !first) return '';
+  return `<section class="steps"><p>${s === 'cambio' ? '<b>Tu plan ha cambiado.</b> Manda otra vez tus calorías a quien cocina.' : '¿Cocina otra persona? Mándale tus calorías.'}</p><div class="row"><button class="g main" data-act="shareme">Mandar mis calorías</button><button class="link" data-act="nosend">No avisar</button></div></section>`;
 }
 // Lista de los primeros días: se va sola al completarla, o al ocultarla.
 let inst = null;
@@ -83,7 +88,10 @@ function firstSteps() {
   return `<section class="steps"><div class="row"><h2 class="g">Primeros pasos</h2><button class="link" data-act="hidetips">Ocultar</button></div>${s.map(([n, done, act, label, help]) => `<div class="row"><span class="g"><span class="${done ? 'done' : ''}">${n}</span>${done ? '<span class="vh">, hecho</span>' : !act ? `<br><span class="soft">${help}</span>` : ''}</span>${done || !act ? '' : `<button class="main" data-act="${act}">${label}</button>`}</div>`).join('')}</section>`;
 }
 const backupDue = () => { const d = Object.keys(st.days).concat(Object.keys(st.weights)).sort()[0]; return d && L.diffDays(st.backup || d, today()) > 14; };
-const addEntries = a => { (st.days[date] ??= []).push(...a.map(e => ({ ...e, id: uid() }))); return save(); };
+const addEntries = a => {
+  const old = st.days[date]; st.days[date] = [...(old || []), ...a.map(e => ({ ...e, id: uid() }))]; if (save()) return true;
+  old ? st.days[date] = old : delete st.days[date]; return false; // si no se guarda, reintentar no debe duplicarlo
+};
 
 // ---------- Añadir ----------
 const known = () => { const own = Object.values(st.foods).sort((a, b) => (b.u || '').localeCompare(a.u || '')); const ids = new Set(own.map(f => f.id)); return [...own, ...BASIC.filter(f => !ids.has(f.id))]; };
@@ -120,10 +128,11 @@ async function search(q) {
     list(results.length ? '' : 'No hay resultados. Prueba con menos palabras o créalo a mano.');
   } catch { if ($('add').open && $('q').value.trim() === q) list(navigator.onLine ? 'La búsqueda no responde. Prueba en un minuto o créalo a mano.' : 'Sin conexión: solo puedes usar tus alimentos y los básicos.'); }
 }
+let asked = 0;
 async function lookup(code) {
   const own = st.foods[code]; if (own) return openQty(own);
   toast('Buscando producto…', { ms: 13000 });
-  const closed = () => { hush(); return !$('add').open; }; // si ya has cerrado, no se abre nada
+  const me = ++asked, closed = () => { if (me === asked) hush(); return me !== asked || !$('add').open || $('qty').open || $('form').open; }; // si ya estás en otra cosa, no se abre nada
   try {
     const j = await getJSON(`https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=${FIELDS}`);
     if (closed()) return; if (!j?.product || j.status === 0) return openForm({ id: code }, 'Este producto no está en la base de datos. Copia los datos de la etiqueta.');
@@ -207,12 +216,19 @@ $('scan').addEventListener('close', stopCam);
 // ---------- Peso ----------
 function viewPeso() {
   const t = today(), a = L.advice(st, t), e = L.expenditure(st, t), m = L.weekMean(st.weights, t), list = Object.keys(st.weights).sort().reverse().slice(0, 14), p = L.phaseAt(st.plan, t);
-  return `<h1 class="vh">Peso</h1><header class="c${p.i % 4}"><div class="pad"><div class="num big">${m ? F(m) : '–'}</div><div class="cap">kg de media esta semana, meta ${F(L.goalWeight(st.plan, t))}</div></div></header><div class="pad stack">
+  return `<h1 class="vh">Peso</h1><header class="c${p.i % 4}"><div class="pad"><div class="num big">${m ? F(m) : '–'}</div><div class="cap">kg de media en los últimos 7 días</div></div></header><div class="pad stack">
   <form id="wf" class="stack"><div class="two"><label>Día<input id="wd" type="date" max="${t}" value="${wdate}"></label><label>Peso (kg)<input id="wk" inputmode="decimal" autocomplete="off" value="${st.weights[wdate] ? F(st.weights[wdate]) : ''}"></label></div><button class="main">Guardar peso</button></form>
   <div><h2>Qué hacer</h2><p style="margin-top:6px">${esc(a.t)}</p>${a.d ? `<button class="main" style="margin-top:10px" data-act="adjust" data-d="${a.d}">${a.d > 0 ? 'Añadir' : 'Quitar'} ${Math.abs(a.d)} kcal</button>` : ''}
   <p class="soft" style="margin-top:8px">${e ? `Tu gasto real estimado es de unas ${K(e)} kcal al día.` : 'Tu gasto real se calculará con unas 3 semanas de pesos y comidas.'}</p></div>
-  <div><h2>Peso y plan</h2><svg id="chart" role="img" aria-label="Peso apuntado frente al plan"></svg></div>
+  ${weekBox()}<div><h2>Peso y plan</h2><svg id="chart" role="img" aria-label="Peso apuntado frente al plan"></svg></div>
   <div><h2>Últimos pesos</h2>${list.map(d => `<div class="row"><span class="g">${L.fmtDate(d, { weekday: 'short', day: 'numeric', month: 'short' })}</span><b>${F(st.weights[d])} kg</b><button class="link" data-act="delw" data-id="${d}" aria-label="Borrar el peso del ${d}">Borrar</button></div>`).join('') || '<p class="soft">Todavía no hay ninguno. Pésate 3-4 mañanas por semana, en ayunas.</p>'}</div></div>`;
+}
+function weekBox() {
+  const { n, low, food: f, weight: w } = L.weekSummary(st, today()); if (!n && !low && !w) return '';
+  const box = (v, t, g) => `<div><b>${v}</b>${t}${g ? `<br><span class="soft">de ${g}</span>` : ''}</div>`;
+  return `<div><h2>Resumen de la semana</h2>${f ? `<div class="sum" style="margin-top:8px">${box(K(f.k), 'kcal al día', f.goal && K(f.goal.k))}${box(f.p + ' g', 'proteína', f.goal && f.goal.p + ' g')}${box(n, n > 6 ? 'días' : 'días completos', '7')}</div>` : `<p style="margin-top:6px">Con 4 días completos de los últimos 7 verás aquí tu media. Llevas ${n}.</p>`}
+  <p class="soft" style="margin-top:6px">Media de los 7 días anteriores a hoy.${low ? ' Los días apuntados a medias (menos de tres cuartos de tu objetivo) no cuentan.' : ''}${f?.changed ? ' Tu objetivo cambió en estos días.' : ''}</p>
+  ${w ? `<p style="margin-top:8px">Peso medio: <b>${F(w.now)} kg</b>${w.prev !== null ? `, y la semana anterior ${F(w.prev)} kg` : ''}.${w.plan !== null ? ` El plan marca ${F(w.plan)} kg.` : ''}</p>` : ''}</div>`;
 }
 function chart() {
   const v = $('chart'); if (!v) return; const w = v.clientWidth, H = 270, s = L.spans(st.plan), keys = Object.keys(st.weights).sort(), A = keys[0] < s[0].a ? keys[0] : s[0].a, B = s.at(-1).b, n = L.diffDays(A, B) + 1;
@@ -230,8 +246,9 @@ const gaps = d => L.missing(menuFor(d).dishes, st.days[d] || []);
 const pending = d => { const r = menuFor(d).dishes, g = gaps(d); return r.filter((x, i) => g[i].length === x.items.length); }; // platos sin empezar
 const untouched = d => pending(d).filter(x => !(st.days[d] || []).some(e => e.m === x.m)); // y sin nada apuntado en esa comida: si has comido otra cosa, no se suma dos veces
 const shopFrom = () => st.shop.from && L.diffDays(st.shop.from, today()) < 7 ? st.shop.from : today();
-const share = text => navigator.share ? navigator.share({ text }).catch(() => {}) : copy(text, 'Copiado. Pégalo en WhatsApp.');
-const copy = (text, ok) => navigator.clipboard.writeText(text).then(() => toast(ok), () => toast('No se ha podido copiar'));
+// Las dos dicen si ha salido bien; cancelar cuenta como que no.
+const share = text => navigator.share ? navigator.share({ text }).then(() => true, () => false) : copy(text, 'Copiado. Pégalo en WhatsApp.');
+const copy = (text, ok) => navigator.clipboard.writeText(text).then(() => { toast(ok); return true; }, () => { toast('No se ha podido copiar'); return false; });
 function viewMenu() {
   const top = `<div class="pad stack" style="padding-top:calc(20px + env(safe-area-inset-top))"><h1>${st.menu ? esc(st.menu.n) : 'Menú semanal'}</h1>`;
   if (!st.menu) return `${top}<p>Carga un menú y la app calcula cuánto te toca de cada cosa según tu plan. Si coméis varios lo mismo, también lo que hay que cocinar y comprar.</p>
@@ -241,11 +258,11 @@ function viewMenu() {
   const tabs = `<div class="wd">${[['dia', 'Mi día'], ['cocinar', 'Cocinar'], ['compra', 'Compra']].map(([k, n]) => `<button data-act="mview" data-v="${k}" aria-pressed="${mview === k}">${n}</button>`).join('')}</div>`;
   const nav = `<div class="row"><button data-act="mprev" aria-label="Día anterior">‹</button><button class="g" data-act="mtoday" style="flex:1">${dayName(mdate)}${Math.abs(L.diffDays(today(), mdate)) < 2 ? ', ' + L.fmtDate(mdate, { weekday: 'long' }) : ''}</button><button data-act="mnext" aria-label="Día siguiente">›</button></div>`;
   return top + tabs + (mview === 'compra' ? viewShop() : nav + (mview === 'cocinar' ? viewCook() : viewMine())) + (mview === 'dia' ? '' : viewPeople())
-    + `<details><summary>Opciones del menú</summary><div class="chips"><button data-act="sharemenu">Compartir menú</button><button data-act="paste">Cargar otro menú</button><button data-act="prompt">Copiar instrucciones para el chat</button><button class="link" data-act="delmenu">Quitar menú</button></div></details></div>`;
+    + `<details><summary>Opciones del menú</summary><div class="chips"><button data-act="sharemenu">Compartir menú</button><button data-act="paste">Cargar otro menú</button><button data-act="prompt">Copiar instrucciones para el chat</button><button class="link" data-act="delmenu">Quitar menú</button></div><p class="soft" style="margin-top:10px">Código del menú: ${L.menuCode(st.menu)}. Si es igual en todos los móviles, tenéis el mismo menú.</p></details></div>`;
 }
 function viewMine() {
   const r = menuFor(mdate), miss = gaps(mdate), canLog = mdate <= today();
-  return `<p class="total"><b>${K(r.total.k)} kcal</b><br>Tu objetivo son ${K(r.goal.k)}. Proteína ${F(r.total.p, 0)} de ${r.goal.p} g.</p>
+  return `${sendNote(true)}<p class="total"><b>${K(r.total.k)} kcal</b><br>Tu objetivo son ${K(r.goal.k)}. Proteína ${F(r.total.p, 0)} de ${r.goal.p} g.</p>
   ${r.fit.ok ? '' : `<p class="warn">Este menú no llega a encajar con tu plan: la media sale a ${K(r.fit.avg.k)} kcal y ${F(r.fit.avg.p, 0)} g de proteína, y tu plan pide ${K(r.goal.k)} y ${r.goal.p}.</p>`}
   ${canLog && untouched(mdate).length > 1 ? `<button class="main" data-act="menuadd" data-date="${mdate}">${st.days[mdate] ? 'Apuntar el resto del día' : 'Apuntar el día entero'}</button>` : ''}
   <div>${r.dishes.map((x, i) => `<section class="meal"><div class="row"><h2>${MEALS[x.m]}</h2><span class="soft">${K(x.total.k)} kcal, P ${F(x.total.p, 0)}</span></div><p class="dish">${esc(x.n)}</p>
@@ -264,7 +281,7 @@ function viewShop() {
   <button class="main" data-act="shareshop">Compartir lista</button>`;
 }
 function viewPeople() {
-  return `<div class="stack"><h2>Quién come</h2>${who().map((p, i) => { const g = L.phaseAt(p.plan, today()); return `<div class="row"><span class="g">${esc(p.n)}<br><span class="soft">${K(g.k)} kcal, P ${g.p}, H ${g.c}, G ${g.f}</span></span>${i ? `<button class="link" data-act="delperson" data-i="${i - 1}" aria-label="Quitar a ${esc(p.n)}">Quitar</button>` : ''}</div>`; }).join('')}
+  return `<div class="stack"><h2>Quién come</h2>${who().map((p, i) => { const g = L.phaseAt(p.plan, today()); return `<div class="row"><span class="g">${esc(p.n)}<br><span class="soft">${K(g.k)} kcal, P ${g.p}, H ${g.c}, G ${g.f}${p.f ? `<br>Datos del ${L.fmtDate(p.f, { day: 'numeric', month: 'long' })}` : ''}</span></span>${i ? `<button class="link" data-act="delperson" data-i="${i - 1}" aria-label="Quitar a ${esc(p.n)}">Quitar</button>` : ''}</div>${g.state === 'after' ? `<p class="warn">${i ? `El plan de ${esc(p.n)}` : 'Tu plan'} acabó el ${L.fmtDate(L.spans(p.plan).at(-1).b, { day: 'numeric', month: 'long' })}: se usan las calorías de su última fase. ${i ? 'Pídele que haga uno nuevo y te mande sus calorías.' : 'Haz uno nuevo en Plan.'}</p>` : ''}`; }).join('')}
   <div class="row"><button class="g" data-act="person">Añadir persona</button><button class="g" data-act="shareme">Compartir mis calorías</button></div></div>`;
 }
 function openPaste(title, help) {
@@ -278,9 +295,11 @@ function gotMenu({ menu, empty }) {
   const go = () => { undoable(empty.length ? 'Menú cargado, pero hay días sin platos' : 'Menú cargado', () => { st.menu = menu; st.shop = { from: '', ok: [] }; tab = 'menu'; mview = 'dia'; mdate = today(); }); scrollTo(0, 0); };
   st.menu ? ask(`«${menu.n}» sustituirá al menú que tienes ahora. Lo que ya has apuntado no cambia.`, go, 'Sustituir') : go();
 }
-function addPerson(p) {
-  const i = st.family.findIndex(x => x.n.toLowerCase() === p.n.toLowerCase()); if (i < 0 && st.family.length >= 8) return toast('Ya hay demasiadas personas');
-  undoable(i < 0 ? `Calorías de ${p.n} añadidas` : `Calorías de ${p.n} actualizadas`, () => { i < 0 ? st.family.push(p) : st.family[i] = p; });
+function addPerson(p, sure) {
+  const i = st.family.findIndex(x => plain(x.n) === plain(p.n)), old = st.family[i]; if (i < 0 && st.family.length >= 8) return toast('Ya hay demasiadas personas');
+  if (!sure && old?.f && old.f > (p.f || '')) return ask(`Estas calorías de ${p.n} parecen más antiguas que las que tienes, del ${L.fmtDate(old.f, { day: 'numeric', month: 'long' })}. ¿Cambiarlas igualmente?`, () => addPerson(p, true), 'Cambiar');
+  // Cambian las cantidades, así que la compra se vuelve a marcar desde cero.
+  undoable(i < 0 ? `Calorías de ${p.n} añadidas` : `Calorías de ${p.n} actualizadas`, () => { i < 0 ? st.family.push(p) : st.family[i] = p; st.shop = { ...st.shop, ok: [] }; });
 }
 function openPerson() {
   const I = [['k', 'Kcal al día'], ['p', 'Proteína (g)'], ['c', 'Hidratos (g)'], ['f', 'Grasa (g)']];
@@ -293,13 +312,14 @@ function openPerson() {
     const bad = Object.keys(x).find(k => !(x[k] > 0)); if (bad) return fail('hv' + bad, 'Escribe un número mayor que 0.');
     if (x.k < 1200 || x.k > 6000) return fail('hvk', 'Tienen que ser entre 1.200 y 6.000 kcal.');
     const e4 = 4 * x.p + 4 * x.c + 9 * x.f; if (Math.abs(e4 - x.k) > x.k * .1) return fail('hvp', `Esos macros suman ${K(e4)} kcal, no ${K(x.k)}.`);
-    $('form').close(); addPerson({ n, plan: { start: today(), phases: [{ w: 52, ...x }] } });
+    $('form').close(); addPerson({ n, f: today(), plan: { start: today(), phases: [{ w: 52, ...x }] } });
   };
   open('form');
 }
 function shareMe() {
   $('form').innerHTML = `${head('Compartir mis calorías', 'form')}<form class="dc" id="mf"><p>Quien lo reciba podrá calcular tu parte del menú. Lleva tu nombre, tus kcal y macros y las fechas de tus fases, sin tu peso ni lo que comes.</p><label>Tu nombre<input id="mn" maxlength="20" required autocomplete="off" value="${esc(st.name)}"></label><button class="main">Compartir</button></form>`;
-  $('mf').onsubmit = e => { e.preventDefault(); const n = $('mn').value.trim(); if (!n) return; st.name = n; save(); $('form').close(); render(); share('Mis calorías de Macros. Copia este mensaje entero y pégalo en la app: Menú > Cocinar > Añadir persona.\n' + L.sharePerson(n, st.plan)); }; open('form');
+  $('mf').onsubmit = e => { e.preventDefault(); const n = $('mn').value.trim(); if (!n) return; st.name = n; save(); $('form').close(); render(); const mark = L.planMark(st.plan);
+    share('Mis calorías de Macros. Copia este mensaje entero y pégalo en la app: Menú > Cocinar > Añadir persona.\n' + L.sharePerson(n, st.plan, today())).then(ok => { if (ok) { st.sent = mark; save(); render(); } }); }; open('form');
 }
 // Con i, lo que falte de ese plato; sin i, los platos sin empezar de esa comida, o de todas las comidas vacías del día.
 function addMenuMeal(d, m, i) {
@@ -309,7 +329,8 @@ function addMenuMeal(d, m, i) {
 }
 
 // ---------- Cuestionario inicial ----------
-const FILE = '<input id="file" type="file" accept=".json,application/json" hidden>';
+const FILE = '<input id="file" type="file" accept=".json,.txt,application/json,text/plain" hidden>';
+const BAD = () => localStorage.getItem(KEY + '.roto') || (broken ? localStorage.getItem(KEY) : '');
 function viewStart() {
   const x = st.profile || {}, t = today(), w = L.weekMean(st.weights, t) || x.w, v = n => n ? F(n) : '', first = isFirst();
   const start = !first && st.plan.start > t ? st.plan.start : t, real = L.expenditure(st, t);
@@ -331,7 +352,7 @@ function viewStart() {
   <p class="soft">${real ? 'Es tu gasto real, calculado con tus pesos y comidas. Es más fiable que la fórmula.' : 'Si lo dejas vacío, se estima con lo de arriba.'}</p>
   <p class="soft">Son estimaciones para adultos, no una valoración médica. No uses este cálculo si estás embarazada, das el pecho o has tenido un trastorno alimentario. Si tomas medicación o tienes diabetes, problemas de tiroides o de riñón, pregunta antes a tu médico.</p>
   <button class="main">Ver mi plan</button></form>
-  ${first ? '<button data-act="import">Recuperar mi copia de seguridad</button>' + FILE : '<button data-act="cancelsetup">Cancelar</button>'}
+  ${broken ? '<button data-act="rescue">Descargar los datos dañados</button>' : ''}${first ? '<button data-act="import">Recuperar mi copia de seguridad</button>' + FILE : '<button data-act="cancelsetup">Cancelar</button>'}
   <p class="soft">Tu peso y tus comidas se quedan en este móvil. Los productos que buscas o escaneas se consultan en Open Food Facts.</p></div>`;
 }
 const kcal = s => s.trim() ? L.parseES(s) : 0;
@@ -382,7 +403,7 @@ function viewPlan() {
   <p class="soft" style="margin-top:8px">Tu mínimo es de ${K(L.limits(st.profile).min)} kcal: la app no te deja bajar de ahí.</p></div>
   <label>Primer día del plan<input id="ps" type="date" value="${st.plan.start}"></label>
   <div><p class="soft" style="margin-bottom:6px">Días de gym</p><div class="wd">${WD.map((x, i) => `<button data-act="gym" data-i="${i}" aria-pressed="${st.gym.includes(i)}" aria-label="${x}">${x === 'Miércoles' ? 'X' : x[0]}</button>`).join('')}</div></div>
-  <div class="stack"><h2>Copia de seguridad</h2><p class="soft">Todo está solo en este móvil. Si borras los datos de Chrome, se pierde. ${st.backup ? 'Última copia: ' + D(st.backup) + '.' : 'Aún no has hecho ninguna.'} La copia lleva tu edad, altura, peso, comidas y lo de quienes comen contigo: no la mandes a grupos.</p><div class="row"><button class="g main" data-act="export">Guardar copia de seguridad</button><button class="g" data-act="import">Recuperar copia</button></div>${FILE}</div>
+  <div class="stack"><h2>Copia de seguridad</h2><p class="soft">Todo está solo en este móvil. Si borras los datos de Chrome, se pierde. ${st.backup ? 'Última copia: ' + D(st.backup) + '.' : 'Aún no has hecho ninguna.'} La copia lleva tu edad, altura, peso, comidas y lo de quienes comen contigo: no la mandes a grupos.</p><div class="row"><button class="g main" data-act="export">Guardar copia de seguridad</button><button class="g" data-act="import">Recuperar copia</button></div>${BAD() ? '<button class="link" data-act="rescue">Descargar los datos dañados que se apartaron</button>' : ''}${FILE}</div>
   <p class="soft">Estimaciones, no una valoración médica. Si te mareas, estás agotado o la comida te agobia, para y consúltalo. Productos: Open Food Facts, licencia ODbL.</p></div>`;
 }
 function openPhase(i) {
@@ -401,10 +422,17 @@ function openPhase(i) {
   };
   open('form');
 }
+// Va en .txt porque Chrome no deja compartir archivos .json.
+const textFile = (text, name) => new File([text], `macros-${name}-${today()}.txt`, { type: 'text/plain' });
+function download(f) { const u = URL.createObjectURL(f), a = document.createElement('a'); a.href = u; a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); }
 function exportData() {
-  st.backup = today(); save();
-  const u = URL.createObjectURL(new Blob([JSON.stringify(st)], { type: 'application/json' })), a = document.createElement('a');
-  a.href = u; a.download = `macros-${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); render(); toast('Copia en Descargas. Guárdala en tu Drive, sin compartirla.'); navigator.storage?.persist?.().catch(() => {});
+  const f = textFile(JSON.stringify({ ...st, backup: today() }), 'copia-privada'), can = !!navigator.canShare?.({ files: [f] });
+  // Ni compartir ni descargar avisan de si el archivo ha llegado a su sitio: se pregunta antes de darla por hecha.
+  const done = q => ask(q, () => { st.backup = today(); if (save()) toast('Copia al día'); render(); }, 'Sí, guardada', 'Todavía no');
+  $('form').innerHTML = `${head('Guardar copia de seguridad', 'form')}<div class="dc"><p>Guárdala fuera del móvil, por ejemplo en tu Drive. Es privada: lleva tu peso y tus comidas, así que no la mandes a ningún grupo.</p>${can ? '<button class="main" id="bs">Guardar en Drive u otra app</button>' : ''}<button${can ? '' : ' class="main"'} id="bd">Descargar en este móvil</button></div>`;
+  if (can) $('bs').onclick = () => navigator.share({ files: [f] }).then(() => { $('form').close(); done('¿Se ha guardado la copia?'); }, e => toast(e.name === 'AbortError' ? 'No se ha guardado la copia' : 'No se ha podido compartir. Prueba a descargarla.'));
+  $('bd').onclick = () => { download(f); $('form').close(); done('La copia va a Descargas. Súbela a tu Drive: si pierdes el móvil, también la perderías. ¿La has guardado?'); };
+  open('form'); navigator.storage?.persist?.().catch(() => {});
 }
 async function importData(file) {
   try { const r = L.readShared(await file.text(), known()); if (setup && !r.backup) return toast('Primero rellena tus datos. El menú se carga después, en Menú.'); receive(r); }
@@ -414,7 +442,7 @@ async function importData(file) {
 const receive = r => r.backup ? askRestore(r.backup) : r.person ? addPerson(r.person) : gotMenu(r);
 function askRestore(x) {
   const has = s => `${Object.keys(s.days).length} días de comidas y ${Object.keys(s.weights).length} pesos`;
-  ask(`Es una copia de seguridad completa: trae un plan${x.menu ? ', un menú' : ''}, ${has(x)}. Sustituirá todo lo de este móvil, donde ahora hay ${has(st)}.`, () => undoable('Copia recuperada', () => { st = x; setup = false; }), 'Recuperar copia');
+  ask(`Es una copia de seguridad completa${x.name ? ` de ${x.name}` : ''}${x.backup ? `, del ${L.fmtDate(x.backup, { day: 'numeric', month: 'long', year: 'numeric' })}` : ''}: trae un plan${x.menu ? ', un menú' : ''}, ${has(x)}. Sustituirá todo lo de este móvil, donde ahora hay ${has(st)}.`, () => undoable('Copia recuperada', () => { st = { ...x, sent: st.sent || x.sent }; setup = false; }), 'Recuperar copia');
 }
 
 // ---------- Eventos ----------
@@ -459,7 +487,7 @@ const acts = {
   usemeal: b => { const m = st.meals.find(x => x.id === b.dataset.id); $('add').close(); undoable('Apuntado', () => addEntries(structuredClone(m.items).map(e => ({ ...e, m: meal })))); },
   delmeal: b => ask('¿Borrar esta comida guardada?', () => { st.meals = st.meals.filter(m => m.id !== b.dataset.id); save(); list(); }),
   delw: b => undoable('Peso borrado', () => { delete st.weights[b.dataset.id]; }),
-  adjust: b => undoable('Calorías actualizadas', () => L.adjust(st, today(), +b.dataset.d)),
+  adjust: b => undoable('Cambiado en esta fase y las siguientes', () => L.adjust(st, today(), +b.dataset.d)),
   setup: () => { setup = true; render(); scrollTo(0, 0); }, cancelsetup: () => { setup = false; render(); },
   addphase: () => { const l = st.plan.phases.at(-1); st.plan.phases.push({ ...l, n: 'Fase nueva', from: l.to, w: 4, adj: '' }); save(); render(); openPhase(st.plan.phases.length - 1); },
   phase: b => openPhase(+b.dataset.i), gym: b => { const i = +b.dataset.i; st.gym = st.gym.includes(i) ? st.gym.filter(x => x !== i) : [...st.gym, i].sort(); save(); render(); },
@@ -469,6 +497,7 @@ const acts = {
   sharemenu: () => share('Menú para la app Macros. Copia este mensaje entero y pégalo en la app: Menú > Cargar un menú.\n' + L.shareMenu(st.menu)), delmenu: () => ask('¿Quitar el menú? Lo que ya has apuntado no cambia.', () => undoable('Menú quitado', () => { st.menu = null; }), 'Quitar'),
   person: openPerson, shareme: shareMe, delperson: b => ask(`¿Quitar a ${st.family[+b.dataset.i].n}?`, () => undoable('Persona quitada', () => { st.family.splice(+b.dataset.i, 1); }), 'Quitar'),
   shareshop: () => share(`Compra desde el ${L.fmtDate(shopFrom(), { day: 'numeric', month: 'long' })}\n` + shopList().map(o => `- ${o.food.n}: ${qty(o.g, o.u)}`).join('\n')),
+  nosend: () => { st.sent = '-'; save(); render(); }, rescue: () => download(textFile(BAD(), 'datos-danados')),
   export: exportData, import: () => $('file').click(),
 };
 document.addEventListener('click', e => {
@@ -478,7 +507,8 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { if ($('scan').open) $('scan').close(); return; }
-  const t = today(); if (t !== lastToday) { if (date === lastToday) date = t; if (wdate === lastToday) wdate = t; if (mdate === lastToday) mdate = t; lastToday = t; if (!setup && !document.querySelector('dialog[open]')) render(); }
+  // Con una ficha abierta se espera, para no cambiarla de día.
+  const t = today(); if (t !== lastToday && !document.querySelector('dialog[open]')) { if (date === lastToday) date = t; if (wdate === lastToday) wdate = t; if (mdate === lastToday) mdate = t; lastToday = t; if (!setup) render(); }
 });
 addEventListener('storage', e => { if (e.key === KEY && e.newValue) { try { st = L.clean(JSON.parse(e.newValue)); setup = false; document.querySelectorAll('dialog[open]').forEach(d => d.close()); hush(); render(); } catch {} } });
 const ro = new ResizeObserver(chart); ro.observe(document.body);

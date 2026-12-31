@@ -26,7 +26,7 @@ export const defaultState = () => ({
   plan: { start: '2026-01-05', phases: [{ n: 'Mantener', w: 26, from: 70, to: 70, k: 2000, p: 110, c: 250, f: 62, adj: '' }] },
   gym: [],
   days: {}, weights: {}, foods: {}, meals: [], backup: '',
-  name: '', menu: null, family: [], shop: { from: '', ok: [] }, tips: false, // tips: primeros pasos ocultados
+  name: '', menu: null, family: [], shop: { from: '', ok: [] }, tips: false, sent: '', // tips: primeros pasos ocultados; sent: huella del plan enviado a quien cocina, o '-' si no quiere avisos
 });
 
 // ---------- Perfil y plan a medida ----------
@@ -158,11 +158,12 @@ export function phaseAt(plan, date) {
   const i = s.findIndex(p => date <= p.b);
   return i < 0 ? { ...s.at(-1), i: s.length - 1, state: 'after' } : { ...s[i], i, state: 'on' };
 }
-export function goalWeight(plan, date) {
+// Peso que marca el plan ese día, en línea recta como en la gráfica.
+export function planWeight(plan, date) {
   const p = phaseAt(plan, date);
   if (p.state === 'before') return p.from;
   if (p.state === 'after') return p.to;
-  return p.from + (p.to - p.from) * (Math.floor(diffDays(p.a, date) / 7) + 1) / p.w;
+  return p.from + (p.to - p.from) * diffDays(p.a, date) / (p.w * 7);
 }
 
 export const portion = (food, g) => ({ k: Math.round(food.k * g / 100), p: r1(food.p * g / 100), c: r1(food.c * g / 100), f: r1(food.f * g / 100) });
@@ -199,16 +200,19 @@ const windowMean = (w, end, days, min) => {
 export const weekMean = (w, end) => windowMean(w, end, 7, 1);
 // Kg perdidos por semana: media de los últimos 7 días contra la de dos semanas antes.
 export function rate(weights, today) {
-  const now = windowMean(weights, today, 7, 3), old = windowMean(weights, addDays(today, -14), 7, 3);
-  return now === null || old === null ? null : (old - now) / 2;
+  const old = addDays(today, -14), a = windowMean(weights, today, 7, 3), b = windowMean(weights, old, 7, 3); if (a === null || b === null) return null;
+  const mid = end => { const v = [0, 1, 2, 3, 4, 5, 6].filter(i => weights[addDays(end, -i)]); return v.reduce((x, y) => x + y, 0) / v.length; }; // cuántos días antes de end queda el centro de los pesos
+  return (b - a) / (14 + mid(old) - mid(today)) * 7;
 }
-export function intake(days, today) {
+// Lo comido un día, o null si parece apuntado a medias: contarlo haría creer que se come menos y llevaría a recortar sin motivo.
+export function fullDay(st, d) { const t = total(st.days[d] || []); return t.k >= Math.max(1000, .75 * phaseAt(st.plan, d).k) ? t : null; }
+export function intake(st, today) {
   const v = [];
-  for (let i = 3; i <= 17; i++) { const k = total(days[addDays(today, -i)] || []).k; if (k >= 1000) v.push(k); }
+  for (let i = 3; i <= 17; i++) { const t = fullDay(st, addDays(today, -i)); if (t) v.push(t.k); }
   return v.length >= 10 ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : null;
 }
 export function expenditure(st, today) {
-  const r = rate(st.weights, today), k = intake(st.days, today);
+  const r = rate(st.weights, today), k = intake(st, today);
   return r === null || k === null ? null : Math.round((k + r * KCAL_KG / 7) / 10) * 10;
 }
 export function advice(st, today) {
@@ -230,23 +234,35 @@ export function advice(st, today) {
   const fast = st.profile ? p.from * .0085 : .7, slow = st.profile ? Math.min(p.from * .0024, (p.from - p.to) / p.w / 2) : .2;
   if (r > fast) return { t: `Bajas ${kg(r)} kg por semana, demasiado rápido para cuidar el músculo.`, d: step };
   if (r >= slow) return { t: `Bajas ${kg(r)} kg por semana. Vas bien, no cambies nada.` };
-  const now = r < 0 ? `Has subido ${kg(-r)} kg por semana` : `Bajas solo ${kg(r)} kg por semana`, k = intake(st.days, today);
-  if (k === null) return { t: `${now}. Antes de recortar, apunta bien la comida unos 10 días de cada 14.` };
-  if (k > p.k + 100) return { t: `${now}, pero de media comes ${k} kcal. Antes de recortar, ajústate a tus ${p.k}.` };
+  const now = r < 0 ? `Has subido ${kg(-r)} kg por semana` : `Bajas solo ${kg(r)} kg por semana`, k = intake(st, today);
+  if (k === null) return { t: `${now}. Antes de recortar, apunta la comida entera unos 10 días de cada 14.` };
+  if (k > p.k + 100) return { t: `${now}, pero en las dos últimas semanas comes de media ${k} kcal. Antes de recortar, ajústate a tus ${p.k}.` };
   if (p.k - step < lim.cut) return { t: `${now}. No recortes más comida: sube pasos o haz 1-2 semanas de mantenimiento.` };
   return { t: `${now} aunque cumples con la comida.`, d: -step };
 }
 function adviceGain(st, today, p, g, step, lim, kg) {
   if (g > Math.max(.35, p.from * .005)) return { t: `Subes ${kg(g)} kg por semana, más rápido de lo previsto: parte será grasa.`, ...(p.k - step >= lim.cut ? { d: -step } : {}) };
   if (g >= .08) return { t: `Subes ${kg(g)} kg por semana. Vas bien, no cambies nada.` };
-  const now = g < 0 ? `Has bajado ${kg(-g)} kg por semana` : `Subes solo ${kg(g)} kg por semana`, k = intake(st.days, today);
-  if (k === null) return { t: `${now}. Antes de subir, apunta bien la comida unos 10 días de cada 14.` };
-  if (k < p.k - 100) return { t: `${now}, pero de media comes ${k} kcal. Intenta llegar a tus ${p.k}.` };
+  const now = g < 0 ? `Has bajado ${kg(-g)} kg por semana` : `Subes solo ${kg(g)} kg por semana`, k = intake(st, today);
+  if (k === null) return { t: `${now}. Antes de subir, apunta la comida entera unos 10 días de cada 14.` };
+  if (k < p.k - 100) return { t: `${now}, pero en las dos últimas semanas comes de media ${k} kcal. Intenta llegar a tus ${p.k}.` };
   return { t: `${now} aunque cumples con la comida.`, d: step };
 }
+// Cambia la fase actual y las siguientes: si tu gasto no es el previsto, tampoco lo será después. Al recortar no baja a ninguna de su margen.
 export function adjust(st, today, d) {
-  const p = st.plan.phases[phaseAt(st.plan, today).i];
-  p.k += d; p.c = Math.max(0, p.c + Math.round(d / 4)); p.adj = today;
+  const { cut } = limits(st.profile), i = phaseAt(st.plan, today).i;
+  for (const p of st.plan.phases.slice(i)) { const k = Math.max(Math.min(p.k, cut), p.k + d); p.c = Math.max(0, p.c + Math.round((k - p.k) / 4)); p.k = k; }
+  st.plan.phases[i].adj = today;
+}
+// Resumen: comida de los 7 días anteriores a hoy (4 completos como mínimo) y peso medio de los últimos 7 días frente a los 7 de antes y al plan.
+export function weekSummary(st, today) {
+  const v = []; let low = 0;
+  for (let i = 7; i >= 1; i--) { const d = addDays(today, -i), t = fullDay(st, d); if (t) v.push({ d, t, g: phaseAt(st.plan, d) }); else if (st.days[d]?.length) low++; }
+  const n = v.length, avg = f => Math.round(v.reduce((a, x) => a + f(x), 0) / n), adj = v.some(x => x.g.adj > x.d); // tras un ajuste ya no se sabe el objetivo de antes
+  const food = n < 4 ? null : { k: avg(x => x.t.k), p: avg(x => x.t.p), changed: adj || new Set(v.map(x => x.g.i)).size > 1, goal: !adj && v.every(x => x.g.state === 'on') ? { k: avg(x => x.g.k), p: avg(x => x.g.p) } : null };
+  const now = windowMean(st.weights, today, 7, 3), ds = [0, 1, 2, 3, 4, 5, 6].map(i => addDays(today, -i)).filter(d => st.weights[d]);
+  const plan = ds.every(d => phaseAt(st.plan, d).state === 'on') ? ds.reduce((a, d) => a + planWeight(st.plan, d), 0) / ds.length : null;
+  return { n, low, food, weight: now === null ? null : { now, prev: windowMean(st.weights, addDays(today, -7), 7, 3), plan } };
 }
 
 // ---------- Menú semanal ----------
@@ -290,7 +306,10 @@ export function shopping(menu, plans, from, days = 7) {
 }
 const planOnly = (x, min) => { const N = (v, hi) => { const n = Number(v); return n >= 0 && n <= hi ? n : 0; }, a = Array.isArray(x?.phases) ? x.phases.slice(0, 12) : [];
   return isDate(x?.start) && a.length ? { start: x.start, phases: a.map(p => ({ w: Math.min(52, Math.max(1, Math.round(N(p?.w, 52)))), k: Math.max(min, N(p?.k, 6000)), p: N(p?.p, 500), c: N(p?.c, 1500), f: N(p?.f, 500) })) } : null; };
-const cleanPerson = x => { const plan = planOnly(x?.plan, FLOOR.m), n = String(x?.n ?? '').trim().slice(0, 20); return plan && n ? { n, plan } : null; };
+const cleanPerson = x => { const plan = planOnly(x?.plan, FLOOR.m), n = String(x?.n ?? '').trim().slice(0, 20); return plan && n ? { n, plan, ...(isDate(x.f) && { f: x.f }) } : null; }; // f: de cuándo son los datos
+export const planMark = plan => JSON.stringify(planOnly(plan, 0));
+// ¿Hay que mandar las calorías a quien cocina? 'cambio' si el plan ya no es el enviado, 'nunca' si hay menú y no se han mandado, o ''.
+export const needsSend = st => st.sent === '-' ? '' : st.sent ? st.sent === planMark(st.plan) ? '' : 'cambio' : st.menu && !st.family.length ? 'nunca' : '';
 function cleanMenu(x) {
   if (!x || typeof x !== 'object' || !Array.isArray(x.dishes)) return null;
   const T = (v, n) => String(v ?? '').slice(0, n), N = (v, hi) => { const n = Number(v); return n >= 0 && n <= hi ? n : 0; };
@@ -315,7 +334,8 @@ export function readShared(text, foods) {
   if (x.v === 1 && x.plan) return { backup: clean(x) };
   if (x.macros === 'persona') { const person = cleanPerson(x); if (!person) throw new Error('A esos datos les falta algo. Pide que te los manden otra vez.'); return { person }; }
   if (x.macros !== 'menu' || !Array.isArray(x.platos)) throw new Error('Eso no es un menú, las calorías de otra persona ni una copia de seguridad de esta app.');
-  const find = n => { const q = flat(n); return foods.find(f => flat(f.n) === q) || (h => h.length === 1 ? h[0] : null)(foods.filter(f => flat(f.n).startsWith(q))); };
+  // Con nombre a medias («Lentejas») vale si solo hay uno, o solo uno en crudo, que es como se piden los gramos.
+  const one = h => h.length === 1 ? h[0] : null, find = n => { const q = flat(n), h = foods.filter(f => flat(f.n).startsWith(q)); return foods.find(f => flat(f.n) === q) || one(h) || one(h.filter(f => /\(crud[ao]s?\)/.test(f.n))); };
   const dishes = x.platos.map(q => {
     const where = String(q?.nombre || 'plato sin nombre').slice(0, 60), d = flat(q?.dia || 'todos'), m = SLOTS.indexOf(flat(q?.comida));
     if (m < 0) throw new Error(`«${where}»: la comida tiene que ser desayuno, comida, merienda o cena.`);
@@ -324,7 +344,9 @@ export function readShared(text, foods) {
       const n = String(i?.alimento ?? '').slice(0, 90), own = [i?.kcal, i?.proteina, i?.hidratos, i?.grasa].map(Number), g = Number(i?.g), role = ROLES[flat(i?.ajuste || 'fijo')];
       if (!(g > 0 && g <= 3000)) throw new Error(`«${where}»: revisa los gramos de «${n}».`);
       if (role === undefined) throw new Error(`«${where}»: el ajuste de «${n}» tiene que ser proteina, hidratos, grasa o fijo.`);
-      let food = find(n);
+      // Si el mensaje trae los valores, mandan ellos: así el menú es el mismo en todos los móviles, tenga cada uno los alimentos que tenga.
+      const full = [i?.kcal, i?.proteina, i?.hidratos, i?.grasa].every(v => v !== undefined && v !== null && Number(v) >= 0);
+      let food = foods.find(f => f.b === 'Básico' && flat(f.n) === flat(n)) || (full ? null : find(n));
       if (!food) {
         const [k, p, c, f] = own;
         if (!own.every(v => v >= 0) || k > 902 || p + c + f > 101) throw new Error(`No conozco «${n}». Pide al chat que añada sus kcal, proteina, hidratos y grasa por 100 g.`);
@@ -336,8 +358,10 @@ export function readShared(text, foods) {
   const menu = cleanMenu({ n: x.nombre, dishes }); if (!menu) throw new Error('El menú no tiene platos con ingredientes.');
   const empty = [0, 1, 2, 3, 4, 5, 6].filter(d => !dishesOn(menu, d).length); return { menu, empty };
 }
-export const sharePerson = (n, plan) => JSON.stringify({ macros: 'persona', n, plan: planOnly(plan, 0) });
+export const sharePerson = (n, plan, f) => JSON.stringify({ macros: 'persona', n, f, plan: planOnly(plan, 0) });
 export const shareMenu = menu => JSON.stringify({ macros: 'menu', nombre: menu.n, platos: menu.dishes.map(q => ({ dia: DAYS[q.d] || 'todos', comida: SLOTS[q.m], nombre: q.n, nota: q.note, ingredientes: q.items.map(i => ({ alimento: i.food.n, g: i.g, ajuste: Object.keys(ROLES).find(k => ROLES[k] === i.r), pieza: i.u, kcal: i.food.k, proteina: i.food.p, hidratos: i.food.c, grasa: i.food.f })) })) });
+// Código corto para comparar a ojo si dos móviles tienen el mismo menú.
+export const menuCode = menu => { let h = 0; for (const c of shareMenu(menu)) h = Math.imul(h, 31) + c.charCodeAt(0) | 0; return (h >>> 0).toString(36).toUpperCase().padStart(4, '0').slice(-4); };
 // Instrucciones para que un chat devuelva el menú en el formato de arriba.
 const PROMPT = 'Pasa mi menú semanal a este formato JSON';
 export const menuPrompt = foods => `${PROMPT} y responde solo con el JSON:
@@ -356,7 +380,7 @@ export function clean(x) {
   if (!x || typeof x !== 'object' || x.v !== 1 || !x.plan) throw new Error('No es una copia de esta app.');
   const o = defaultState(), T = (v, n = 90) => String(v ?? '').slice(0, n), N = (v, hi = 1e4) => { const n = Number(v); return n >= 0 && n <= hi ? n : 0; };
   const id = v => T(v, 40).replace(/[^\w-]/g, '');
-  const obj = v => v && typeof v === 'object' ? v : {}, arr = v => Array.isArray(v) ? v : [];
+  const obj = v => v && typeof v === 'object' ? v : {}, arr = v => Array.isArray(v) ? v : [], objs = v => arr(v).filter(e => e && typeof e === 'object');
   const food = f => ({ id: id(f.id), n: T(f.n), b: T(f.b, 40), k: N(f.k), p: N(f.p), c: N(f.c), f: N(f.f), s: N(f.s), u: isDate(f.u) ? f.u : '' });
   const entry = e => ({ id: id(e.id), n: T(e.n), g: N(e.g), m: Math.min(3, Math.floor(N(e.m))), k: N(e.k), p: N(e.p), c: N(e.c), f: N(e.f), per: e.per ? food(e.per) : null });
   // Las copias anteriores al cuestionario no llevan perfil: se quedan sin él y con los mínimos de siempre.
@@ -367,15 +391,15 @@ export function clean(x) {
   if (validBody(pr)) o.profile = pr;
   const { min } = limits(o.profile);
   if (isDate(x.plan.start)) o.plan.start = x.plan.start;
-  const ph = arr(x.plan.phases).slice(0, 12).map(p => ({ n: T(p.n, 20), w: Math.min(52, Math.max(1, Math.round(N(p.w)))), from: N(p.from, 300), to: N(p.to, 300), k: Math.max(min, N(p.k)), p: N(p.p), c: N(p.c), f: N(p.f), adj: isDate(p.adj) ? p.adj : '' }));
+  const ph = objs(x.plan.phases).slice(0, 12).map(p => ({ n: T(p.n, 20), w: Math.min(52, Math.max(1, Math.round(N(p.w)))), from: N(p.from, 300), to: N(p.to, 300), k: Math.max(min, N(p.k)), p: N(p.p), c: N(p.c), f: N(p.f), adj: isDate(p.adj) ? p.adj : '' }));
   if (ph.length) o.plan.phases = ph;
   o.gym = arr(x.gym).map(Number).filter(n => Number.isInteger(n) && n >= 0 && n < 7);
-  for (const [d, v] of Object.entries(obj(x.days))) if (isDate(d)) o.days[d] = arr(v).map(entry);
+  for (const [d, v] of Object.entries(obj(x.days))) if (isDate(d)) o.days[d] = objs(v).map(entry);
   for (const [d, v] of Object.entries(obj(x.weights))) if (isDate(d) && N(v, 300) > 20) o.weights[d] = Number(v);
   for (const f of Object.values(obj(x.foods))) { const c = food(obj(f)); if (c.id) o.foods[c.id] = c; }
-  o.meals = arr(x.meals).map(m => ({ id: id(m.id), n: T(m.n, 60), items: arr(m.items).map(entry) }));
+  o.meals = objs(x.meals).map(m => ({ id: id(m.id), n: T(m.n, 60), items: objs(m.items).map(entry) }));
   o.backup = isDate(x.backup) ? x.backup : '';
   o.name = T(x.name, 20); o.menu = cleanMenu(x.menu); o.family = arr(x.family).slice(0, 8).map(cleanPerson).filter(Boolean);
-  o.shop = { from: isDate(x.shop?.from) ? x.shop.from : '', ok: arr(x.shop?.ok).slice(0, 300).map(id) }; o.tips = x.tips === true;
+  o.shop = { from: isDate(x.shop?.from) ? x.shop.from : '', ok: arr(x.shop?.ok).slice(0, 300).map(id) }; o.tips = x.tips === true; o.sent = T(x.sent, 2000);
   return o;
 }

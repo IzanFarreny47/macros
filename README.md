@@ -6,7 +6,8 @@ PWA para contar calorías y macros por fases. Sin dependencias, sin cuentas y si
 - Escáner de códigos con `BarcodeDetector` (Chrome en Android) y datos de Open Food Facts.
 - Alimentos básicos incluidos, comidas guardadas y repetir el día anterior.
 - Menú semanal: se carga pegando el JSON que da un chat (sin API) y calcula las cantidades de cada persona, lo que hay que cocinar y la compra.
-- Media semanal de peso, gasto real estimado y ajuste de 100 o 150 kcal según tu evolución.
+- Resumen semanal, gasto real estimado y ajuste de 100 o 150 kcal según tu evolución. Los días apuntados a medias no cuentan.
+- Copia de seguridad para guardar en Drive desde el menú de compartir, o descargándola.
 - Los cambios se pueden deshacer durante 10 segundos.
 - Funciona sin conexión, menos la búsqueda de productos nuevos. Cuando hay una versión nueva, la app muestra un botón para actualizar.
 

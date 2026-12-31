@@ -17,5 +17,7 @@ const L = [
 ['Aceite de oliva',900,0,0,100,10,'cucharada'],['Mantequilla',735,.7,.7,81,10,'porción'],['Mayonesa',690,1,2,75,15,'cucharada'],['Tomate frito',80,1.5,11,3],['Kétchup',105,1.2,24,.2,15,'cucharada'],
 ['Almendras',605,21,9.5,52,25,'puñado'],['Nueces',670,15,7,65,25,'puñado'],['Crema de cacahuete',610,26,13,50,15,'cucharada'],
 ['Miel',320,.4,80,0,10,'cucharadita'],['Azúcar',400,0,100,0,5,'cucharadita'],['Chocolate negro 85 %',590,11,19,48,10,'onza'],['Cerveza',43,.5,3.5,0,330,'lata'],['Vino tinto',85,.1,2.6,0,150,'copa'],['Refresco de cola',42,0,10.6,0,330,'lata'],
+// Los nuevos, siempre al final: el id sale de la posición.
+['Lentejas cocidas',116,9,12,.4],['Pechuga de pollo (cocinada)',165,31,0,3.6],
 ];
 export const BASIC = L.map(([n, k, p, c, f, s = 0, sn = ''], i) => ({ id: 'b' + i, n, b: 'Básico', k, p, c, f, s, sn }));
