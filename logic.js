@@ -14,13 +14,19 @@ export const fmtDate = (s, o) => toDate(s).toLocaleDateString('es-ES', o);
 export const isDate = s => typeof s === 'string' && /^\d{4}-\d\d-\d\d$/.test(s) && iso(toDate(s)) === s;
 export const num = v => { const n = parseFloat(String(v ?? '').trim().replace(',', '.')); return Number.isFinite(n) ? n : NaN; };
 
+// Números escritos por una persona: «2.300» son miles y «82.6» u «82,6», decimales. num() es para Open Food Facts, donde el punto siempre es decimal.
+export const parseES = v => {
+  let s = String(v ?? '').replace(/\s/g, ''); if (/^[1-9]\d{0,2}(\.\d{3})+(,\d*)?$/.test(s)) s = s.replace(/\./g, '');
+  s = s.replace(',', '.'); return /^(\d+(\.\d*)?|\.\d+)$/.test(s) ? Number(s) : NaN;
+};
+
 // Plan neutro: solo se usa hasta que se rellena el cuestionario o se restaura una copia.
 export const defaultState = () => ({
   v: 1, profile: null,
   plan: { start: '2026-01-05', phases: [{ n: 'Mantener', w: 26, from: 70, to: 70, k: 2000, p: 110, c: 250, f: 62, adj: '' }] },
   gym: [],
   days: {}, weights: {}, foods: {}, meals: [], backup: '',
-  name: '', menu: null, family: [], shop: { from: '', ok: [] },
+  name: '', menu: null, family: [], shop: { from: '', ok: [] }, tips: false, // tips: primeros pasos ocultados
 });
 
 // ---------- Perfil y plan a medida ----------
@@ -161,6 +167,11 @@ export function goalWeight(plan, date) {
 
 export const portion = (food, g) => ({ k: Math.round(food.k * g / 100), p: r1(food.p * g / 100), c: r1(food.c * g / 100), f: r1(food.f * g / 100) });
 export const total = items => items.reduce((t, e) => ({ k: t.k + e.k, p: t.p + e.p, c: t.c + e.c, f: t.f + e.f }), { k: 0, p: 0, c: 0, f: 0 });
+// Gramos apuntados la última vez de un alimento, o 0.
+export function lastGrams(days, id) {
+  for (const d of Object.keys(days).sort().reverse()) { const e = days[d].findLast(x => x.per?.id === id && x.g > 0); if (e) return e.g; }
+  return 0;
+}
 
 // La fibra (2 kcal/g) y el alcohol no están en los macros, de ahí el margen.
 export const suspicious = f => { const e = 4 * f.p + 4 * f.c + 9 * f.f; return Math.abs(e - f.k) > Math.max(30, f.k * .2); };
@@ -288,13 +299,22 @@ function cleanMenu(x) {
     g: N(i?.g, 3000), r: ['p', 'c', 'f'].includes(i?.r) ? i.r : '', u: N(i?.u, 2000) })).filter(i => i.food.id && i.g) })).filter(q => q.items.length);
   return dishes.length ? { n: T(x.n, 60) || 'Menú', dishes } : null;
 }
-// Lee lo que se pega o se abre: un menú (del chat o de otro móvil), el objetivo de otra persona o una copia de seguridad. `foods` son los alimentos conocidos.
+// Qué ingredientes de cada plato faltan por apuntar. Cada alimento apuntado cuenta para un solo plato, y primero para los que están enteros:
+// así el aceite de una comida no da por empezada otra.
+export function missing(dishes, entries) {
+  let left = entries.map(e => e.m + '|' + e.per?.id);
+  const take = x => x.items.filter(it => { const i = left.indexOf(x.m + '|' + it.food.id); if (i >= 0) left.splice(i, 1); return i < 0; });
+  const out = dishes.map(x => { const keep = [...left], r = take(x); if (r.length) left = keep; return r.length ? null : r; });
+  return out.map((r, i) => r || take(dishes[i]));
+}
+// Lee lo que se pega o se abre: un menú (del chat o de otro móvil), las calorías de otra persona o una copia de seguridad. `foods` son los alimentos conocidos.
 export function readShared(text, foods) {
+  if (text.includes(PROMPT)) throw new Error('Eso son las instrucciones. Pégalas en el chat y trae aquí lo que te responda.');
   let x; const a = text.indexOf('{'), b = text.lastIndexOf('}');
   try { x = JSON.parse(text.slice(a, b + 1)); } catch { throw new Error('No se puede leer. Copia el texto entero, desde la primera { hasta la última }.'); }
   if (x.v === 1 && x.plan) return { backup: clean(x) };
-  if (x.macros === 'persona') { const person = cleanPerson(x); if (!person) throw new Error('A ese objetivo le faltan datos.'); return { person }; }
-  if (x.macros !== 'menu' || !Array.isArray(x.platos)) throw new Error('Eso no es un menú, un objetivo ni una copia de esta app.');
+  if (x.macros === 'persona') { const person = cleanPerson(x); if (!person) throw new Error('A esos datos les falta algo. Pide que te los manden otra vez.'); return { person }; }
+  if (x.macros !== 'menu' || !Array.isArray(x.platos)) throw new Error('Eso no es un menú, las calorías de otra persona ni una copia de seguridad de esta app.');
   const find = n => { const q = flat(n); return foods.find(f => flat(f.n) === q) || (h => h.length === 1 ? h[0] : null)(foods.filter(f => flat(f.n).startsWith(q))); };
   const dishes = x.platos.map(q => {
     const where = String(q?.nombre || 'plato sin nombre').slice(0, 60), d = flat(q?.dia || 'todos'), m = SLOTS.indexOf(flat(q?.comida));
@@ -319,7 +339,8 @@ export function readShared(text, foods) {
 export const sharePerson = (n, plan) => JSON.stringify({ macros: 'persona', n, plan: planOnly(plan, 0) });
 export const shareMenu = menu => JSON.stringify({ macros: 'menu', nombre: menu.n, platos: menu.dishes.map(q => ({ dia: DAYS[q.d] || 'todos', comida: SLOTS[q.m], nombre: q.n, nota: q.note, ingredientes: q.items.map(i => ({ alimento: i.food.n, g: i.g, ajuste: Object.keys(ROLES).find(k => ROLES[k] === i.r), pieza: i.u, kcal: i.food.k, proteina: i.food.p, hidratos: i.food.c, grasa: i.food.f })) })) });
 // Instrucciones para que un chat devuelva el menú en el formato de arriba.
-export const menuPrompt = foods => `Pasa mi menú semanal a este formato JSON y responde solo con el JSON:
+const PROMPT = 'Pasa mi menú semanal a este formato JSON';
+export const menuPrompt = foods => `${PROMPT} y responde solo con el JSON:
 {"macros":"menu","nombre":"Menú de enero","platos":[{"dia":"todos","comida":"desayuno","nombre":"Skyr con avena","nota":"Cómo se prepara","ingredientes":[{"alimento":"Skyr natural","g":250,"ajuste":"proteina"},{"alimento":"Plátano","g":110,"ajuste":"fijo","pieza":110}]}]}
 Reglas:
 - "dia": todos, lunes, martes, miercoles, jueves, viernes, sabado o domingo. "comida": desayuno, comida, merienda o cena.
@@ -355,6 +376,6 @@ export function clean(x) {
   o.meals = arr(x.meals).map(m => ({ id: id(m.id), n: T(m.n, 60), items: arr(m.items).map(entry) }));
   o.backup = isDate(x.backup) ? x.backup : '';
   o.name = T(x.name, 20); o.menu = cleanMenu(x.menu); o.family = arr(x.family).slice(0, 8).map(cleanPerson).filter(Boolean);
-  o.shop = { from: isDate(x.shop?.from) ? x.shop.from : '', ok: arr(x.shop?.ok).slice(0, 300).map(id) };
+  o.shop = { from: isDate(x.shop?.from) ? x.shop.from : '', ok: arr(x.shop?.ok).slice(0, 300).map(id) }; o.tips = x.tips === true;
   return o;
 }

@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as L from './logic.js';
 import { BASIC } from './foods.js';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 const S = '2026-03-02';
 // Plan de ejemplo sin perfil, como los guardados antes del cuestionario.
 const old = () => ({ ...L.defaultState(), plan: { start: S, phases: [
@@ -130,7 +132,8 @@ test('leer un menú', () => {
   assert.deepEqual(L.readShared(L.shareMenu(m), BASIC).menu, m);
   const bad = (o, re) => assert.throws(() => readMenu({ ...sample, platos: [{ ...sample.platos[0], ...o }] }), re);
   bad({ ingredientes: [ing('Kriptonita', 50, 'fijo')] }, /No conozco «Kriptonita»/); bad({ dia: 'ayer' }, /día/); bad({ comida: 'brunch' }, /desayuno/); bad({ ingredientes: [ing('Kiwi', -5, 'fijo')] }, /gramos/); bad({ ingredientes: [ing('Kiwi', 5, 'otro')] }, /ajuste/); bad({ ingredientes: [] }, /no tiene platos/);
-  assert.throws(() => L.readShared('hola', BASIC), /leer/); assert.throws(() => L.readShared('{"v":1}', BASIC), /no es un menú/); assert.match(L.menuPrompt(BASIC), /Seitán|Pechuga de pollo/);
+  assert.throws(() => L.readShared('hola', BASIC), /leer/); assert.throws(() => L.readShared('{"v":1}', BASIC), /no es un menú/); assert.match(L.menuPrompt(BASIC), /Pechuga de pollo/); assert.throws(() => L.readShared(L.menuPrompt(BASIC), BASIC), /instrucciones/);
+  assert.equal(L.readShared('Copia este mensaje y pégalo en Menú.\n' + L.shareMenu(m), BASIC).menu.dishes.length, 4);
 });
 test('cantidades del menú para cada persona', () => {
   const m = readMenu();
@@ -149,9 +152,29 @@ test('lista de la compra', () => {
 });
 test('compartir objetivo y guardar menú', () => {
   const { person } = L.readShared(L.sharePerson('Ana <b>', old().plan), BASIC); assert.equal(person.n, 'Ana <b>'); assert.deepEqual(Object.keys(person.plan.phases[0]), ['w', 'k', 'p', 'c', 'f']); assert.equal(L.phaseAt(person.plan, S).k, 2400);
-  assert.throws(() => L.readShared('{"macros":"persona","n":"x"}', BASIC), /faltan/); assert.equal(L.readShared(L.sharePerson('x', goal(500, 50, 20)), BASIC).person.plan.phases[0].k, 1200);
+  assert.throws(() => L.readShared('{"macros":"persona","n":"x"}', BASIC), /falta algo/); assert.equal(L.readShared(L.sharePerson('x', goal(500, 50, 20)), BASIC).person.plan.phases[0].k, 1200);
   assert.deepEqual(L.readShared(JSON.stringify(old()), BASIC), { backup: old() });
   const st = { ...old(), name: 'Yo', menu: readMenu(), family: [person], shop: { from: S, ok: ['b1'] } }; assert.deepEqual(L.clean(JSON.parse(JSON.stringify(st))), st);
-  const before = old(); for (const k of ['name', 'menu', 'family', 'shop']) delete before[k]; assert.deepEqual(L.clean(before), old());
+  const before = old(); for (const k of ['name', 'menu', 'family', 'shop', 'tips']) delete before[k]; assert.deepEqual(L.clean(before), old());
   assert.equal(L.clean({ ...st, menu: { dishes: 'x' } }).menu, null); assert.deepEqual(L.clean({ ...st, family: [{ n: 'z' }] }).family, []);
+});
+test('números escritos a mano', () => {
+  for (const [s, n] of [['2.300', 2300], ['12.345', 12345], ['2.300,5', 2300.5], ['1 500', 1500], ['1500', 1500], ['82.6', 82.6], ['82,6', 82.6], ['0.125', .125], ['1,250', 1.25], [',5', .5], ['7,', 7], ['0', 0]]) assert.equal(L.parseES(s), n, s);
+  for (const s of ['', '12abc', '-5', '1.2.3', '.', null]) assert.ok(Number.isNaN(L.parseES(s)), String(s)); assert.equal(L.num('1.125'), 1.125);
+});
+test('última cantidad usada', () => {
+  const e = (id, g) => ({ g, per: { id } }), days = { '2026-03-01': [e('a', 80)], '2026-03-03': [e('a', 120), e('a', 90), { g: 0, per: null }], '2026-03-04': [e('b', 50)] };
+  assert.equal(L.lastGrams(days, 'a'), 90); assert.equal(L.lastGrams(days, 'c'), 0); assert.equal(L.lastGrams({}, 'a'), 0);
+});
+// La app abre siempre desde la copia guardada: si cambia un archivo y no la versión, nadie recibiría el cambio.
+test('sw.js: la versión corresponde a los archivos', () => {
+  const sw = readFileSync('sw.js', 'utf8'), h = createHash('sha256');
+  for (const f of sw.match(/'[\w-]+\.(html|css|js|webmanifest|png)'/g)) h.update(readFileSync(f.slice(1, -1), 'latin1').replace(/\r/g, ''));
+  const want = 'macros-' + h.digest('hex').slice(0, 8); assert.equal(sw.match(/C = '([^']+)'/)[1], want, `pon C = '${want}' en sw.js`);
+});
+test('platos del menú por apuntar', () => {
+  const it = id => ({ food: { id } }), e = (m, id) => ({ m, per: { id } }), D = [{ m: 1, items: [it('pollo'), it('aceite')] }, { m: 1, items: [it('ensalada'), it('aceite')] }, { m: 3, items: [it('aceite')] }];
+  const f = es => L.missing(D, es).map(r => r.map(x => x.food.id).join());
+  assert.deepEqual(f([]), ['pollo,aceite', 'ensalada,aceite', 'aceite']); assert.deepEqual(f([e(1, 'ensalada'), e(1, 'aceite')]), ['pollo,aceite', '', 'aceite']);
+  assert.deepEqual(f([e(1, 'pollo'), { m: 1, per: null }]), ['aceite', 'ensalada,aceite', 'aceite']); assert.deepEqual(f([e(1, 'pollo'), e(1, 'aceite'), e(1, 'ensalada'), e(1, 'aceite'), e(3, 'aceite')]), ['', '', '']);
 });

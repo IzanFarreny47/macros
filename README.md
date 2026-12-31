@@ -7,7 +7,8 @@ PWA para contar calorías y macros por fases. Sin dependencias, sin cuentas y si
 - Alimentos básicos incluidos, comidas guardadas y repetir el día anterior.
 - Menú semanal: se carga pegando el JSON que da un chat (sin API) y calcula las cantidades de cada persona, lo que hay que cocinar y la compra.
 - Media semanal de peso, gasto real estimado y ajuste de 100 o 150 kcal según tu evolución.
-- Funciona sin conexión, menos la búsqueda de productos nuevos.
+- Los cambios se pueden deshacer durante 10 segundos.
+- Funciona sin conexión, menos la búsqueda de productos nuevos. Cuando hay una versión nueva, la app muestra un botón para actualizar.
 
 ## Subirla a GitHub Pages
 
@@ -17,11 +18,11 @@ PWA para contar calorías y macros por fases. Sin dependencias, sin cuentas y si
 4. En un par de minutos estará en `https://TU-USUARIO.github.io/macros/`.
 5. Ábrela en Chrome en el móvil: menú ⋮ > **Añadir a pantalla de inicio** > **Instalar**.
 
-El repositorio solo contiene código. Las comidas y los pesos no salen del móvil; Open Food Facts recibe lo que buscas o escaneas.
+El repositorio solo contiene código. Las comidas y los pesos no salen del móvil; Open Food Facts recibe lo que buscas o escaneas. Las webs que publiques en el mismo `github.io` comparten el almacenamiento del navegador: no publiques ahí código que no sea tuyo.
 
 ## Desarrollo
 
-`npm start` la sirve en `http://localhost:8000` y `npm test` pasa las pruebas (Node 20 o superior).
+`npm start` la sirve en `http://localhost:8000` y `npm test` pasa las pruebas (Node 20 o superior). La app abre desde la copia guardada en el móvil, así que cada cambio necesita una versión nueva en `sw.js`: si falta, `npm test` falla y dice qué valor poner.
 
 | Archivo | Qué hay |
 |---|---|

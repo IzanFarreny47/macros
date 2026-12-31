@@ -1,15 +1,17 @@
 <!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://world.openfoodfacts.org https://search.openfoodfacts.org; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://world.openfoodfacts.org https://search.openfoodfacts.org; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; base-uri 'none'; form-action 'self'">
 <title>Macros</title><meta name="description" content="Contador de calorías y macros por fases, sin cuentas ni servidor.">
+<meta name="text-scale" content="scale">
 <meta name="theme-color" content="#c8202f"><link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="stylesheet" href="style.css">
 </head><body>
+<button id="upd" class="main" hidden>Hay una versión nueva. Actualizar</button>
 <main id="view"></main>
 <nav id="tabs" aria-label="Secciones">
 <button data-tab="hoy">Hoy</button><button data-tab="menu">Menú</button><button data-tab="peso">Peso</button><button data-tab="plan">Plan</button>
 <button id="plus" data-act="add">+ Comida</button></nav>
-<dialog id="add" aria-label="Añadir comida"></dialog><dialog id="qty" aria-label="Cantidad"></dialog><dialog id="form" aria-label="Crear alimento"></dialog><dialog id="scan" aria-label="Escanear"></dialog><dialog id="ask" aria-label="Confirmar"></dialog>
-<div id="toast" role="status"></div>
+<dialog id="add" aria-label="Apuntar comida"></dialog><dialog id="qty" aria-label="Cantidad"></dialog><dialog id="form" aria-label="Crear alimento"></dialog><dialog id="scan" aria-label="Escanear"></dialog><dialog id="ask" aria-label="Confirmar"></dialog>
+<div id="toast" role="status"></div><p id="say" class="vh" role="status"></p>
 <noscript>Esta app necesita JavaScript.</noscript>
 <script type="module" src="app.js"></script></body></html>
