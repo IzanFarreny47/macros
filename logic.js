@@ -23,23 +23,31 @@ export const defaultState = () => ({
 });
 
 // ---------- Perfil y plan a medida ----------
-// Perfil: { sex: 'm' mujer | 'h' hombre, age, h (cm), w (kg), act: 0-3, goal: 'perder' | 'mantener' | 'ganar', target (kg) }
-const ACT = [1.2, 1.375, 1.55, 1.725], GOALS = ['perder', 'mantener', 'ganar'], FLOOR = { m: 1200, h: 1500 };
-const r10 = x => Math.round(x / 10) * 10, up10 = x => Math.ceil(x / 10) * 10;
-// Gasto en reposo (Mifflin-St Jeor) y gasto diario con la actividad.
+// Perfil: { sex: 'm' mujer | 'h' hombre, age, h (cm), w (kg), goal: 'perder' | 'mantener' | 'ganar', target (kg), end (fecha o ''),
+//   move: 0-3 (movimiento diario sin ejercicio), days y hours (días de ejercicio y horas cada día), effort: 0-2,
+//   maint (kcal para mantenerse si ya se saben, o 0) }
+const MOVE = [1.2, 1.3, 1.45, 1.65], MET = [3, 5, 8], GOALS = ['perder', 'mantener', 'ganar'], FLOOR = { m: 1200, h: 1500 };
+export const MAX_WEEKS = 78;
+const r10 = x => Math.round(x / 10) * 10, up10 = x => Math.ceil(x / 10) * 10, isInt = (v, hi) => Number.isInteger(v) && v >= 0 && v <= hi;
+// Gasto en reposo (Mifflin-St Jeor).
 export const bmr = (x, w = x.w) => 10 * w + 6.25 * x.h - 5 * x.age + (x.sex === 'h' ? 5 : -161);
-export const burn = (x, w = x.w) => bmr(x, w) * ACT[x.act];
+export const training = x => x.days * x.hours; // horas por semana
+// Gasto diario: reposo y movimiento, más el ejercicio (MET menos 1, que ya cuenta como reposo) repartido en la semana.
+export const burn = (x, w = x.w) => x.maint ? x.maint * bmr(x, w) / bmr(x) : bmr(x, w) * MOVE[x.move] + training(x) * (MET[x.effort] - 1) * w / 7;
 // Nunca por debajo del gasto en reposo ni de 1200/1500 kcal.
 export function limits(x) {
   if (!x) return { min: MIN_KCAL, cut: MIN_CUT };
   const min = Math.max(FLOOR[x.sex], up10(bmr(x)));
   return { min, cut: min + 100 };
 }
-const validProfile = x => ['m', 'h'].includes(x.sex) && GOALS.includes(x.goal) && [0, 1, 2, 3].includes(x.act) && x.age >= 18 && x.age <= 100 && x.h >= 120 && x.h <= 230 && x.w >= 40 && x.w <= 250 && x.target >= 40 && x.target <= 250;
+const validBody = x => ['m', 'h'].includes(x.sex) && GOALS.includes(x.goal) && x.age >= 18 && x.age <= 100 && x.h >= 120 && x.h <= 230 && x.w >= 40 && x.w <= 250 && x.target >= 40 && x.target <= 250;
+const validLife = x => isInt(x.move, 3) && isInt(x.days, 7) && x.hours >= 0 && x.hours <= 6 && isInt(x.effort, 2) && x.maint >= 0;
 // Devuelve el motivo por el que no se puede hacer un plan, o ''.
 export function checkProfile(x) {
   if (x.age < 18) return 'Los cálculos son solo para adultos.';
-  if (!validProfile(x)) return 'Revisa los datos: falta alguno o no puede ser.';
+  if (!validBody(x) || !validLife(x)) return 'Revisa los datos: falta alguno o no puede ser.';
+  if (training(x) > 30) return 'Son demasiadas horas de ejercicio por semana. Revísalas.';
+  if (x.maint && (x.maint < bmr(x) || x.maint > bmr(x) * 2.5)) return `Las kcal para mantenerte no cuadran: solo en reposo gastas unas ${r10(bmr(x))}. Corrígelas o déjalas vacías.`;
   const low = Math.ceil(18.5 * (x.h / 100) ** 2 * 10) / 10;
   if (x.goal === 'perder') {
     if (x.w <= low) return 'Con tu altura y tu peso no conviene perder más. Elige mantener o ganar.';
@@ -49,30 +57,87 @@ export function checkProfile(x) {
   if (x.goal === 'ganar' && x.target <= x.w) return 'Para ganar, el peso objetivo tiene que ser mayor que el actual.';
   return '';
 }
-export function makePlan(x, start) {
-  const { min } = limits(x), phases = [], normal = 25 * (x.h / 100) ** 2;
+const weeksIn = (a, b) => Math.floor((diffDays(a, b) + 1) / 7);
+// La fecha final puede ir vacía.
+export function checkDates(start, end, today) {
+  if (!isDate(start)) return 'Pon la fecha de inicio.';
+  if (start < today) return 'La fecha de inicio ya ha pasado.';
+  if (diffDays(today, start) > 366) return 'La fecha de inicio está a más de un año.';
+  if (!end) return '';
+  if (!isDate(end) || end <= start) return 'La fecha final tiene que ser posterior a la de inicio.';
+  if (weeksIn(start, end) < 1) return 'El plan tiene que durar al menos una semana.';
+  return weeksIn(start, end) > MAX_WEEKS ? 'Como mucho un año y medio. Para más tiempo, haz otro plan al acabar.' : '';
+}
+// Kg por semana que se pueden perder o ganar. hard = exigente; por encima de eso no es realista.
+function pace(x, w, hard) {
+  const t = burn(x, w);
+  if (x.goal === 'ganar') return Math.min(hard ? 500 : 300, t * (hard ? .2 : .1)) * 7 / KCAL_KG;
+  return Math.max(0, Math.min(w * (hard ? .0075 : .005), (t - Math.max(limits(x).min, t * (hard ? .75 : .8))) * 7 / KCAL_KG));
+}
+// Reparte las semanas en bloques de 16 como mucho, con dos de descanso entre bloques si se pierde peso.
+function blocks(x, weeks, target) {
+  const lose = x.goal === 'perder', n = Math.ceil((lose ? weeks + 2 : weeks) / 16), active = lose ? weeks - 2 * (n - 1) : weeks, r = (target - x.w) / active;
+  let from = x.w;
+  return Array.from({ length: n }, (_, i) => { const w = Math.floor(active / n) + (i < active % n ? 1 : 0), b = { w, r, from, to: from + r * w }; from = b.to; return b; });
+}
+const fits = (x, weeks, target, hard) => blocks(x, weeks, target).every(b => Math.abs(b.r) <= pace(x, b.from, hard) + 1e-9);
+function build(x, start, weeks, target) {
+  const { min } = limits(x), phases = [], normal = 25 * (x.h / 100) ** 2, trained = x.effort > 0 && training(x) >= 2;
   const add = (n, w, from, to, k) => {
-    // La proteína se calcula sin pasar del peso de IMC 25, para no exagerarla con sobrepeso.
-    const p = Math.round(Math.min(from, normal) * (from === to ? 1.4 : 1.6)), f = Math.round(k * .3 / 9);
+    // La proteína se calcula sin pasar del peso de IMC 25, para no exagerarla con sobrepeso, y sube si se entrena.
+    const p = Math.round(Math.min(from, normal) * (from === to ? trained ? 1.7 : 1.4 : trained ? 1.9 : 1.6)), f = Math.round(k * .27 / 9);
     phases.push({ n, w, from, to, k, p, c: Math.max(0, Math.round((k - 4 * p - 9 * f) / 4)), f, adj: '' });
   };
-  const keep = w => Math.max(min, r10(burn(x, w)));
-  let w = x.w;
-  if (x.goal === 'perder') for (let i = 1; i <= 4 && w > x.target; i++) {
-    // Como mucho un 0,5 % del peso por semana y un 20 % del gasto.
-    const t = burn(x, w), k = Math.max(min, up10(t - Math.min(w * .005 * KCAL_KG / 7, t * .2))), loss = (t - k) * 7 / KCAL_KG;
-    if (loss < .1) break;
-    if (i > 1) add('Descanso', 2, w, w, keep(w));
-    const need = Math.ceil((w - x.target) / loss), n = need <= 14 ? need : 12, to = need <= 14 ? x.target : r1(w - loss * n);
-    add(i > 1 ? 'Perder ' + i : 'Perder', n, w, to, k); w = to;
-  }
-  if (x.goal === 'ganar') for (let i = 1; i <= 3 && w < x.target; i++) {
-    const t = burn(x, w), k = Math.max(min, r10(t + Math.min(300, t * .1))), gain = (k - t) * 7 / KCAL_KG;
-    const need = Math.ceil((x.target - w) / gain), n = Math.min(16, need), to = need <= 16 ? x.target : r1(w + gain * n);
-    add(i > 1 ? 'Ganar ' + i : 'Ganar', n, w, to, k); w = to;
-  }
-  add('Mantener', x.goal === 'mantener' ? 26 : 8, w, w, keep(w));
+  const keep = (n, w, kg) => add(n, w, kg, kg, Math.max(min, r10(burn(x, kg))));
+  if (x.goal === 'mantener') { for (let left = weeks; left > 0; left -= 52) keep('Mantener', Math.min(52, left), x.w); return { start, phases }; }
+  const all = blocks(x, weeks, target), name = x.goal === 'perder' ? 'Perder' : 'Ganar'; let from = x.w;
+  all.forEach((b, i) => {
+    if (i && x.goal === 'perder') keep('Descanso', 2, from);
+    const to = i === all.length - 1 ? target : r1(b.to);
+    add(i ? `${name} ${i + 1}` : name, b.w, from, to, Math.max(min, r10(burn(x, b.from) + b.r * KCAL_KG / 7))); from = to;
+  });
+  keep('Mantener', 8, from);
   return { start, phases };
+}
+// Cómo de realista es llegar a target en n semanas: 3 muy realista, 2 realista o muy lento, 1 exigente, 0 no es realista.
+// Es orientativo: compara el ritmo con el peso, el gasto y el mínimo de kcal.
+function realism(x, n, target) {
+  const lose = x.goal === 'perder', all = blocks(x, n, target), r = Math.abs(all[0].r), { min } = limits(x), v = (score, label, why) => ({ score, label, why });
+  if (!fits(x, n, target, true)) return v(0, 'No es realista', !lose ? 'Demasiado rápido: casi todo sería grasa.'
+    : all.some(b => burn(x, b.from) - r * KCAL_KG / 7 < min) ? `Tendrías que bajar de tu mínimo de ${min.toLocaleString('es-ES', { useGrouping: 'always' })} kcal.` : 'Demasiado rápido: perderías músculo y es fácil recuperarlo todo.');
+  if (!fits(x, n, target)) return v(1, 'Exigente', lose ? r <= pace(x, x.w) ? 'Empieza bien, pero al bajar de peso gastas menos y se hace duro.' : 'Pasarás más hambre y es más fácil dejarlo.' : 'Ganarás más grasa de la necesaria.');
+  if (r < .1) return v(2, 'Muy lento', 'Casi no lo notarás en la báscula.');
+  if (n > 52) return v(2, 'Realista', 'Suave, pero cuesta mantener un plan de más de un año.');
+  return r <= pace(x, x.w) * .7 ? v(3, 'Muy realista', 'Fácil de llevar, aunque tardas más.') : v(2, 'Realista', 'Buen equilibrio entre ritmo y esfuerzo.');
+}
+// Una opción: kcal de diferencia al día (delta), kg por semana (rate), fecha final, valoración y plan (si score > 0).
+function option(x, start, n, target = x.target) {
+  const rate = Math.abs(blocks(x, n, target)[0].r), v = realism(x, n, target);
+  return { ...v, weeks: n, rate, delta: r10(rate * KCAL_KG / 7), target, end: addDays(start, n * 7 - 1), plan: v.score ? build(x, start, n, target) : null };
+}
+// Opción para un déficit (o superávit) de unas d kcal al día; null si no cabe en MAX_WEEKS.
+export function byDelta(x, start, d) {
+  for (let n = 1; n <= MAX_WEEKS; n++) if (Math.abs(blocks(x, n, x.target)[0].r) * KCAL_KG / 7 <= d + 5) return option(x, start, n);
+  return null;
+}
+const TIERS = { perder: [['Suave', .1], ['Moderado', .15], ['Fuerte', .2], ['Muy fuerte', .25]], ganar: [['Suave', .05], ['Moderado', .1], ['Fuerte', .15], ['Muy fuerte', .2]] };
+// Con end = '' no hay fecha pedida. kind: 'mantener', 'margen' (no se puede recortar) u 'opciones', con:
+//   mine: el objetivo en la fecha pedida; reach: hasta dónde se llega bien en esa fecha si mine no es realista; list: ritmos, de suave a fuerte.
+export function review(x, start, end) {
+  const weeks = end ? weeksIn(start, end) : 0, still = n => ({ plan: build({ ...x, goal: 'mantener' }, start, n), target: x.w, end: addDays(start, n * 7 - 1) });
+  if (x.goal === 'mantener') return { kind: 'mantener', ...still(weeks || 26) };
+  if (x.goal === 'perder' && pace(x, x.w) < .1) return { kind: 'margen', ...still(weeks || 8) };
+  const near = n => { const s = Math.sign(x.w - x.target); for (let t = x.target; (x.w - t) * s >= .3; t = r1(t + s * .1)) if (fits(x, n, t)) return option(x, start, n, t); return null; };
+  const list = TIERS[x.goal].map(([name, pct]) => ({ name, o: byDelta(x, start, burn(x) * pct) })).filter(q => q.o).map(q => ({ name: q.name, ...q.o })).filter((q, i, a) => !i || q.weeks !== a[i - 1].weeks);
+  const good = list.filter(q => q.score > 1).at(-1); if (good) good.best = true;
+  const mine = weeks ? option(x, start, weeks) : null;
+  return { kind: 'opciones', mine, list, reach: mine ? mine.score ? null : near(weeks) : list.some(q => q.score) ? null : near(MAX_WEEKS) };
+}
+// Aviso al editar una fase a mano con un ritmo que no es realista, o ''.
+export function phaseWarn(p) {
+  const d = Math.abs(p.from - p.to), up = p.to > p.from, r = d / p.w, max = up ? .45 : p.from * .0075;
+  if (!(p.w > 0) || !(r - .1 / p.w > max)) return ''; // .1 kg de margen por el redondeo
+  return `${up ? 'Ganar' : 'Perder'} ${r.toFixed(1).replace('.', ',')} kg por semana no es realista. Para ese cambio harían falta unas ${Math.ceil(d / (up ? .27 : p.from * .005))} semanas.`;
 }
 
 export function spans(plan) {
@@ -181,8 +246,11 @@ export function clean(x) {
   const food = f => ({ id: id(f.id), n: T(f.n), b: T(f.b, 40), k: N(f.k), p: N(f.p), c: N(f.c), f: N(f.f), s: N(f.s), u: isDate(f.u) ? f.u : '' });
   const entry = e => ({ id: id(e.id), n: T(e.n), g: N(e.g), m: Math.min(3, Math.floor(N(e.m))), k: N(e.k), p: N(e.p), c: N(e.c), f: N(e.f), per: e.per ? food(e.per) : null });
   // Las copias anteriores al cuestionario no llevan perfil: se quedan sin él y con los mínimos de siempre.
-  const q = obj(x.profile), pr = { sex: q.sex, age: Number(q.age), h: Number(q.h), w: Number(q.w), act: Number(q.act), goal: q.goal, target: Number(q.target) };
-  if (validProfile(pr)) o.profile = pr;
+  // El primer cuestionario guardaba la actividad como `act`: se descarta y se vuelve a preguntar al calcular otro plan.
+  const q = obj(x.profile), O = (v, ok) => typeof v === 'number' && ok(v) ? v : null;
+  const pr = { sex: q.sex, age: Number(q.age), h: Number(q.h), w: Number(q.w), goal: q.goal, target: Number(q.target), end: isDate(q.end) ? q.end : '',
+    move: O(q.move, v => isInt(v, 3)), days: O(q.days, v => isInt(v, 7)), hours: O(q.hours, v => v >= 0 && v <= 6), effort: O(q.effort, v => isInt(v, 2)), maint: N(q.maint, 6000) };
+  if (validBody(pr)) o.profile = pr;
   const { min } = limits(o.profile);
   if (isDate(x.plan.start)) o.plan.start = x.plan.start;
   const ph = arr(x.plan.phases).slice(0, 12).map(p => ({ n: T(p.n, 20), w: Math.min(52, Math.max(1, Math.round(N(p.w)))), from: N(p.from, 300), to: N(p.to, 300), k: Math.max(min, N(p.k)), p: N(p.p), c: N(p.c), f: N(p.f), adj: isDate(p.adj) ? p.adj : '' }));

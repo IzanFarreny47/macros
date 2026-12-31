@@ -2,7 +2,7 @@
 
 PWA para contar calorías y macros por fases. Sin dependencias, sin cuentas y sin servidor: los datos se guardan en el navegador.
 
-- Cuestionario inicial: calcula un plan para perder, mantener o ganar peso, con un mínimo de kcal para cada persona. Cada móvil guarda lo suyo.
+- Cuestionario inicial: calcula un plan para perder, mantener o ganar peso entre dos fechas, según tu movimiento y tus horas de ejercicio. Compara varios déficits y dice cómo de realista es cada uno. Cada persona tiene su mínimo de kcal y cada móvil guarda lo suyo.
 - Escáner de códigos con `BarcodeDetector` (Chrome en Android) y datos de Open Food Facts.
 - Alimentos básicos incluidos, comidas guardadas y repetir el día anterior.
 - Media semanal de peso, gasto real estimado y ajuste de 100 o 150 kcal según tu evolución.

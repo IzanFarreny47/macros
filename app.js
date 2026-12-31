@@ -25,6 +25,7 @@ let tt; const toast = m => { $('toast').textContent = m; $('toast').classList.ad
 const open = id => { if (!$(id).open) $(id).showModal(); };
 const head = (t, id) => `<div class="dh"><h2>${t}</h2><button data-close="${id}">Cerrar</button></div>`;
 function ask(text, yes, label = 'Borrar') {
+  $('ask').onclick = null;
   $('ask').innerHTML = `<div class="dc" style="padding-top:20px"><p>${esc(text)}</p><div class="row"><button class="g" data-close="ask">Cancelar</button><button class="g main" id="yes">${label}</button></div></div>`;
   $('yes').onclick = () => { $('ask').close(); yes(); }; open('ask');
 }
@@ -187,33 +188,61 @@ function chart() {
 // ---------- Cuestionario inicial ----------
 const FILE = '<input id="file" type="file" accept=".json,application/json" hidden>';
 function viewStart() {
-  const x = st.profile || {}, w = L.weekMean(st.weights, today()) || x.w, v = n => n ? F(n) : '', first = broken || !st.profile && !localStorage.getItem(KEY);
-  const sel = (id, label, opts, cur) => `<label>${label}<select id="${id}" required><option value="">Elige</option>${opts.map(([k, n]) => `<option value="${k}"${k === String(cur) ? ' selected' : ''}>${n}</option>`).join('')}</select></label>`;
+  const x = st.profile || {}, t = today(), w = L.weekMean(st.weights, t) || x.w, v = n => n ? F(n) : '', first = broken || !st.profile && !localStorage.getItem(KEY);
+  const start = !first && st.plan.start > t ? st.plan.start : t, real = L.expenditure(st, t);
+  const sel = (id, label, opts, cur) => `<label id="l${id}">${label}<select id="${id}" required><option value="">Elige</option>${opts.map(([k, n]) => `<option value="${k}"${k === String(cur) ? ' selected' : ''}>${n}</option>`).join('')}</select></label>`;
+  const day = (id, label, val, req) => `<label>${label}<input id="${id}" type="date" min="${t}" value="${val}"${req ? ' required' : ''}></label>`;
   const inp = (id, label, val, mode = 'decimal') => `<label id="l${id}">${label}<input id="${id}" inputmode="${mode}" autocomplete="off" required value="${val}"></label>`;
   return `<div class="pad stack" style="padding-top:calc(20px + env(safe-area-inset-top))"><h1 style="font-size:36px">${first ? 'Tu plan' : 'Plan nuevo'}</h1>
   <p>${first ? 'Con estos datos te propongo unas calorías y un plan. Luego puedes cambiarlo todo.' : 'Sustituirá las fases que tienes ahora. Tus comidas y pesos no se tocan.'}</p>
   <form id="uf" class="stack"><div class="two">${sel('us', 'Sexo (para la fórmula)', [['m', 'Mujer'], ['h', 'Hombre']], x.sex)}${inp('ua', 'Edad', v(x.age), 'numeric')}${inp('uh', 'Altura (cm)', v(x.h))}${inp('uw', 'Peso (kg)', v(w))}</div>
-  ${sel('ut', 'Actividad normal', [['0', 'Poca: casi todo el día sentado'], ['1', 'Ligera: camino a diario o ejercicio 1-3 días'], ['2', 'Media: ejercicio 3-5 días'], ['3', 'Alta: ejercicio casi a diario o trabajo físico']], x.act)}
+  ${sel('ut', 'Movimiento diario, sin contar el ejercicio', [['0', 'Poco: sentado casi todo el día'], ['1', 'Algo: 5.000-8.000 pasos'], ['2', 'Bastante: de pie o más de 8.000 pasos'], ['3', 'Mucho: trabajo físico']], x.move)}
+  <div class="two">${sel('ud', 'Días de ejercicio por semana', [0, 1, 2, 3, 4, 5, 6, 7].map(n => [String(n), n || 'Ninguno']), x.days)}${inp('ur', 'Horas cada día (1,5 = hora y media)', v(x.hours))}</div>
+  ${sel('ui', 'Tipo de ejercicio', [['0', 'Suave: caminar, yoga'], ['1', 'Medio: pesas, bici tranquila'], ['2', 'Intenso: correr, fútbol, HIIT']], x.days ? x.effort : '')}
   ${sel('ug', 'Objetivo', [['perder', 'Perder peso'], ['mantener', 'Mantener y controlar lo que como'], ['ganar', 'Ganar peso']], x.goal)}
   ${inp('uo', 'Peso objetivo (kg)', x.goal === 'mantener' ? '' : v(x.target))}
+  <div class="two">${day('u1', 'Empieza el', start, true)}${day('u2', 'Acaba el (opcional)', x.end > start ? x.end : '')}</div>
+  <p class="soft">Si no pones fecha final, te propongo una a buen ritmo.</p>
+  <label>Kcal para mantenerte, si las sabes (opcional)<input id="um" inputmode="numeric" autocomplete="off" value="${real || x.maint || ''}"></label>
+  <p class="soft">${real ? 'Es tu gasto real, calculado con tus pesos y comidas. Es más fiable que la fórmula.' : 'Si lo dejas vacío, se estima con lo de arriba.'}</p>
   <p class="soft">Son estimaciones para adultos, no una valoración médica. No uses este cálculo si estás embarazada, das el pecho o has tenido un trastorno alimentario. Si tomas medicación o tienes diabetes, problemas de tiroides o de riñón, pregunta antes a tu médico.</p>
   <button class="main">Ver mi plan</button></form>
   ${first ? '<button data-act="import">Ya tengo una copia de seguridad</button>' + FILE : '<button data-act="cancelsetup">Cancelar</button>'}
   <p class="soft">Tus datos se quedan en este móvil.</p></div>`;
 }
+const kcal = s => { const t = s.trim(); return t ? L.num(t.replace(/\.(?=\d{3}$)/, '')) : 0; }; // admite 2.300
 function bindStart() {
-  const goal = () => { const no = $('ug').value === 'mantener'; $('luo').hidden = no; $('uo').required = !no; };
-  $('ug').onchange = goal; goal();
+  const show = (id, yes) => { $('l' + id).hidden = !yes; $(id).required = yes; };
+  const sync = () => { show('uo', $('ug').value !== 'mantener'); const some = $('ud').value !== '0'; show('ur', some); show('ui', some); };
+  $('ug').onchange = $('ud').onchange = sync; sync();
   $('uf').onsubmit = e => {
-    e.preventDefault(); const n = id => L.num($(id).value), g = $('ug').value, w = Math.round(n('uw') * 10) / 10;
-    const x = { sex: $('us').value, age: Math.floor(n('ua')), h: n('uh'), w, act: Number($('ut').value), goal: g, target: g === 'mantener' ? w : Math.round(n('uo') * 10) / 10 };
-    const bad = L.checkProfile(x); if (bad) return toast(bad);
-    const plan = L.makePlan(x, today()), ph = plan.phases, end = ph.at(-1).to, weeks = ph.slice(0, -1).reduce((a, p) => a + p.w, 0);
-    const text = g === 'mantener' ? `Para mantenerte en ${F(w)} kg, unas ${K(ph[0].k)} kcal al día.`
-      : ph.length === 1 ? `Con tu gasto no hay margen para recortar comida sin bajar de tu mínimo de ${K(L.limits(x).min)} kcal. Te propongo mantener con ${K(ph[0].k)} kcal y moverte más.`
-      : `De ${F(w)} a ${F(end)} kg en unas ${weeks} semanas, empezando con ${K(ph[0].k)} kcal al día.${end !== x.target ? ` Para llegar a ${F(x.target)} kg, haz otro plan al acabar.` : ''}`;
-    ask(text, () => { st.profile = x; st.plan = plan; if (!save()) return; setup = false; tab = 'plan'; render(); scrollTo(0, 0); }, 'Usar este plan');
+    e.preventDefault(); const n = id => L.num($(id).value), g = $('ug').value, w = Math.round(n('uw') * 10) / 10, days = Number($('ud').value);
+    const x = { sex: $('us').value, age: Math.floor(n('ua')), h: n('uh'), w, goal: g, target: g === 'mantener' ? w : Math.round(n('uo') * 10) / 10, end: $('u2').value,
+      move: Number($('ut').value), days, hours: days ? n('ur') : 0, effort: days ? Number($('ui').value) : 0, maint: Math.round(kcal($('um').value)) };
+    const start = $('u1').value, bad = L.checkProfile(x) || L.checkDates(start, x.end, today()); if (bad) return toast(bad);
+    propose(x, start);
   };
+}
+// Enseña los ritmos posibles y lo realista que es cada uno.
+function propose(x, start) {
+  const r = L.review(x, start, x.end), D = d => L.fmtDate(d, { day: 'numeric', month: 'short', year: 'numeric' }), kg = n => F(n) + ' kg', up = x.goal === 'ganar', h = L.training(x), opts = [];
+  const use = o => { $('ask').close(); st.profile = { ...x, target: o.target, end: o.end }; st.plan = o.plan; if (!save()) return; setup = false; tab = 'plan'; render(); scrollTo(0, 0); };
+  const burn = `<p>Tu gasto ${x.maint ? 'es de' : 'estimado es de'} unas ${K(Math.round(L.burn(x) / 10) * 10)} kcal al día${!x.maint && h ? `, contando ${F(h)} h de ejercicio por semana` : ''}.</p>`;
+  const card = (name, o) => `<button class="opt${o.best ? ' best' : ''}" data-opt="${opts.push(o) - 1}"${o.plan ? '' : ' disabled'}><span class="row"><b class="g">${name}${o.best ? ' (recomendado)' : ''}</b><span>${o.label} <i aria-hidden="true">${'●'.repeat(o.score) + '○'.repeat(3 - o.score)}</i></span></span>
+    <span>${up ? '+' : '−'}${K(o.delta)} kcal al día, ${F(o.rate, 2)} kg por semana</span><span>${o.plan ? `Empiezas con ${K(o.plan.phases[0].k)} kcal y llegas a` : 'Para llegar a'} ${kg(o.target)} el ${D(o.end)}</span><small>${o.why}</small></button>`;
+  const page = (title, body) => { $('ask').innerHTML = `<div class="dc" style="padding-top:20px"><h2>${title}</h2>${burn}${body}<button class="link" data-close="ask">Cambiar los datos</button></div>`; };
+  const same = text => page('Tu plan', `<p>${text}</p><button class="main" data-opt="${opts.push(r) - 1}">Usar este plan</button>`);
+  if (r.kind === 'mantener') same(`Para mantenerte en ${kg(x.w)}, unas ${K(r.plan.phases[0].k)} kcal al día.`);
+  else if (r.kind === 'margen') same(`No hay margen para recortar: tu mínimo es de ${K(L.limits(x).min)} kcal y comer menos no sería sano. Te propongo mantener el peso con ${K(r.plan.phases[0].k)} kcal y moverte más.`);
+  else {
+    const what = up ? 'superávit' : 'déficit';
+    page(`Elige tu ${what}`, (r.mine ? card('Tu fecha', r.mine) : '') + (r.reach ? card(r.mine ? 'Tu fecha, otro peso' : 'Por partes', r.reach) : '') + r.list.map(o => card(o.name, o)).join('')
+      + `<label>Probar otro ${what} (kcal al día)<input id="od" inputmode="numeric" autocomplete="off" placeholder="Por ejemplo, ${up ? 200 : 350}"></label><div id="oc"></div><p class="soft">La valoración es orientativa: compara el ritmo con tu peso, tu gasto y tu mínimo de ${K(L.limits(x).min)} kcal.</p>`);
+    const base = opts.length;
+    $('od').oninput = () => { const d = kcal($('od').value); opts.length = base; if (!(d >= 50 && d <= 2000)) return $('oc').innerHTML = ''; const o = L.byDelta(x, start, d); $('oc').innerHTML = o ? card('El tuyo', o) : '<p class="warn">Con tan poca diferencia tardarías más de año y medio.</p>'; };
+  }
+  $('ask').onclick = e => { const b = e.target.closest('[data-opt]'); if (b) use(opts[+b.dataset.opt]); };
+  open('ask'); $('ask').scrollTop = 0;
 }
 
 // ---------- Plan ----------
@@ -229,9 +258,9 @@ function viewPlan() {
 }
 function openPhase(i) {
   const p = st.plan.phases[i], I = [['w', 'Semanas'], ['k', 'Kcal'], ['p', 'Proteína (g)'], ['c', 'Carbohidratos (g)'], ['f', 'Grasa (g)'], ['from', 'Peso inicial (kg)'], ['to', 'Peso final (kg)']];
-  $('form').innerHTML = `${head(esc(p.n), 'form')}<form class="dc" id="pf"><label>Nombre<input id="xn" maxlength="20" required value="${esc(p.n)}"></label><div class="two">${I.map(([k, n]) => `<label>${n}<input id="x${k}" inputmode="decimal" required value="${String(p[k]).replace('.', ',')}"></label>`).join('')}</div><p class="soft" id="pe"></p><div class="row">${st.plan.phases.length > 1 ? '<button type="button" id="pd">Borrar fase</button>' : ''}<button class="g main">Guardar</button></div></form>`;
+  $('form').innerHTML = `${head(esc(p.n), 'form')}<form class="dc" id="pf"><label>Nombre<input id="xn" maxlength="20" required value="${esc(p.n)}"></label><div class="two">${I.map(([k, n]) => `<label>${n}<input id="x${k}" inputmode="decimal" required value="${String(p[k]).replace('.', ',')}"></label>`).join('')}</div><p class="soft" id="pe"></p><p class="warn" id="pw" hidden></p><div class="row">${st.plan.phases.length > 1 ? '<button type="button" id="pd">Borrar fase</button>' : ''}<button class="g main">Guardar</button></div></form>`;
   if ($('pd')) $('pd').onclick = () => ask(`¿Borrar la fase «${p.n}»? Las siguientes se adelantan.`, () => { st.plan.phases.splice(i, 1); save(); $('form').close(); render(); });
-  const get = () => Object.fromEntries(I.map(([k]) => [k, L.num($('x' + k).value)])), chk = () => { const x = get(), e = 4 * x.p + 4 * x.c + 9 * x.f; $('pe').textContent = e ? `Los macros suman ${K(e)} kcal.` : ''; };
+  const get = () => Object.fromEntries(I.map(([k]) => [k, L.num($('x' + k).value)])), chk = () => { const x = get(), e = 4 * x.p + 4 * x.c + 9 * x.f; const w = L.phaseWarn(x); $('pe').textContent = e ? `Los macros suman ${K(e)} kcal.` : ''; $('pw').textContent = w; $('pw').hidden = !w; };
   $('pf').oninput = chk; chk();
   $('pf').onsubmit = e => {
     e.preventDefault(); const x = get(), min = L.limits(st.profile).min, n = $('xn').value.trim(); x.w = Math.round(x.w);
