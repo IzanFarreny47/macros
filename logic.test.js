@@ -115,3 +115,42 @@ test('consejos con perfil', () => {
   const same = { ...ana, goal: 'mantener', target: 74 };
   assert.equal(run(same, 0).d, undefined); assert.ok(run(same, .5).d > 0); assert.ok(run(same, -.5).d < 0);
 });
+// Menú inventado para las pruebas.
+const ing = (alimento, g, ajuste, pieza) => ({ alimento, g, ajuste, ...(pieza ? { pieza } : {}) });
+const sample = { macros: 'menu', nombre: 'Prueba', platos: [
+  { dia: 'todos', comida: 'Desayuno', nombre: 'Tostadas', ingredientes: [ing('Pan integral', 90, 'hidratos'), ing('Queso fresco batido 0 %', 250, 'proteina'), ing('Almendras', 20, 'grasa'), ing('Kiwi', 75, 'fijo', 75)] },
+  { dia: 'todos', comida: 'comida', nombre: 'Merluza con quinoa', nota: 'Al horno', ingredientes: [ing('Merluza', 260, 'proteina'), ing('Quinoa', 90, 'hidratos'), ing('Aceite de oliva', 15, 'grasa'), ing('Espinacas', 150, 'fijo')] },
+  { dia: 'todos', comida: 'cena', nombre: 'Revuelto', ingredientes: [ing('Huevo', 165, 'proteina', 55), ing('Pan blanco', 80, 'hidratos'), ing('Aceite de oliva', 10, 'grasa')] },
+  { dia: 'Miércoles', comida: 'cena', nombre: 'Seitán', ingredientes: [{ ...ing('Seitán', 180, 'proteina'), kcal: 121, proteina: 24, hidratos: 4, grasa: 1 }, ing('Boniato', 300, 'hidratos'), ing('Aceite de oliva', 15, 'grasa')] }] };
+const readMenu = (x = sample) => L.readShared('Aquí tienes:\n```json\n' + JSON.stringify(x) + '\n```', BASIC).menu;
+const goal = (k, p, f) => ({ start: S, phases: [{ w: 10, k, p, c: 200, f }] });
+test('leer un menú', () => {
+  const m = readMenu(); assert.equal(m.dishes.length, 4); assert.equal(m.dishes[3].d, 2); assert.equal(m.dishes[3].items[0].food.k, 121);
+  assert.deepEqual(L.dishesOn(m, 2).map(x => x.n), ['Tostadas', 'Merluza con quinoa', 'Seitán']); assert.deepEqual(L.dishesOn(m, 0).map(x => x.n), ['Tostadas', 'Merluza con quinoa', 'Revuelto']);
+  assert.deepEqual(L.readShared(L.shareMenu(m), BASIC).menu, m);
+  const bad = (o, re) => assert.throws(() => readMenu({ ...sample, platos: [{ ...sample.platos[0], ...o }] }), re);
+  bad({ ingredientes: [ing('Kriptonita', 50, 'fijo')] }, /No conozco «Kriptonita»/); bad({ dia: 'ayer' }, /día/); bad({ comida: 'brunch' }, /desayuno/); bad({ ingredientes: [ing('Kiwi', -5, 'fijo')] }, /gramos/); bad({ ingredientes: [ing('Kiwi', 5, 'otro')] }, /ajuste/); bad({ ingredientes: [] }, /no tiene platos/);
+  assert.throws(() => L.readShared('hola', BASIC), /leer/); assert.throws(() => L.readShared('{"v":1}', BASIC), /no es un menú/); assert.match(L.menuPrompt(BASIC), /Seitán|Pechuga de pollo/);
+});
+test('cantidades del menú para cada persona', () => {
+  const m = readMenu();
+  for (const [k, p, f] of [[2300, 150, 68], [2000, 130, 60], [1550, 108, 46]]) {
+    const { fit } = L.menuDay(m, goal(k, p, f), S); assert.ok(fit.ok && Math.abs(fit.avg.k - k) < k * .02 && Math.abs(fit.avg.p - p) < 8, JSON.stringify([k, p, f, fit]));
+  }
+  const a = L.menuDay(m, goal(2300, 150, 68), S), b = L.menuDay(m, goal(1550, 108, 46), S), g = (x, i, j) => x.dishes[i].items[j].g;
+  assert.ok(g(a, 1, 1) > g(b, 1, 1)); assert.equal(g(a, 1, 3), 150); assert.equal(g(b, 1, 3), 150); assert.equal(g(a, 2, 0) % 55, 0); assert.ok(g(b, 2, 0) >= 55); assert.equal(g(a, 1, 1) % 5, 0);
+  assert.equal(L.fitMenu(m, { k: 5000, p: 300, f: 150 }).ok, false);
+});
+test('lista de la compra', () => {
+  const m = readMenu(), A = goal(2300, 150, 68), B = goal(1550, 108, 46), one = L.shopping(m, [A], S), two = L.shopping(m, [A, B], S), get = (l, n) => l.find(x => x.food.n.startsWith(n))?.g || 0;
+  assert.equal(get(two, 'Kiwi'), 75 * 14); assert.equal(get(two, 'Quinoa'), get(one, 'Quinoa') + get(L.shopping(m, [B], S), 'Quinoa')); assert.equal(get(one, 'Huevo') % 55, 0); assert.ok(get(one, 'Seitán') > 0);
+  // Si alguien cambia de fase a mitad de semana, la compra lo tiene en cuenta.
+  const change = { start: S, phases: [{ w: 1, k: 1550, p: 108, c: 200, f: 46 }, { w: 5, k: 2300, p: 150, c: 200, f: 68 }] }; assert.ok(get(L.shopping(m, [change], L.addDays(S, 4)), 'Quinoa') > get(L.shopping(m, [B], S), 'Quinoa'));
+});
+test('compartir objetivo y guardar menú', () => {
+  const { person } = L.readShared(L.sharePerson('Ana <b>', old().plan), BASIC); assert.equal(person.n, 'Ana <b>'); assert.deepEqual(Object.keys(person.plan.phases[0]), ['w', 'k', 'p', 'c', 'f']); assert.equal(L.phaseAt(person.plan, S).k, 2400);
+  assert.throws(() => L.readShared('{"macros":"persona","n":"x"}', BASIC), /faltan/); assert.equal(L.readShared(L.sharePerson('x', goal(500, 50, 20)), BASIC).person.plan.phases[0].k, 1200);
+  const st = { ...old(), name: 'Yo', menu: readMenu(), family: [person], shop: { from: S, ok: ['b1'] } }; assert.deepEqual(L.clean(JSON.parse(JSON.stringify(st))), st);
+  const before = old(); for (const k of ['name', 'menu', 'family', 'shop']) delete before[k]; assert.deepEqual(L.clean(before), old());
+  assert.equal(L.clean({ ...st, menu: { dishes: 'x' } }).menu, null); assert.deepEqual(L.clean({ ...st, family: [{ n: 'z' }] }).family, []);
+});

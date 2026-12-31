@@ -20,6 +20,7 @@ export const defaultState = () => ({
   plan: { start: '2026-01-05', phases: [{ n: 'Mantener', w: 26, from: 70, to: 70, k: 2000, p: 110, c: 250, f: 62, adj: '' }] },
   gym: [],
   days: {}, weights: {}, foods: {}, meals: [], backup: '',
+  name: '', menu: null, family: [], shop: { from: '', ok: [] },
 });
 
 // ---------- Perfil y plan a medida ----------
@@ -237,6 +238,97 @@ export function adjust(st, today, d) {
   p.k += d; p.c = Math.max(0, p.c + Math.round(d / 4)); p.adj = today;
 }
 
+// ---------- Menú semanal ----------
+// menu: { n, dishes: [{ d: -1 todos los días | 0-6 (lunes = 0), m: 0-3 (desayuno…cena), n, note, items: [{ food, g, r, u }] }] }
+//   g es la cantidad de referencia; r dice qué se ajusta a cada persona: 'p' proteína, 'c' hidratos, 'f' grasa o '' fijo; u, gramos por pieza o 0.
+// family: [{ n, plan }], las otras personas que comen el menú. Su plan solo lleva fechas, kcal y macros.
+const DAYS = ['lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo'], SLOTS = ['desayuno', 'comida', 'merienda', 'cena'], ROLES = { proteina: 'p', hidratos: 'c', grasa: 'f', fijo: '' };
+const flat = s => String(s ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+// Platos de un día de la semana: uno de ese día sustituye al de todos los días en la misma comida.
+export const dishesOn = (menu, wd) => [0, 1, 2, 3].flatMap(m => { const own = menu.dishes.filter(x => x.m === m && x.d === wd); return own.length ? own : menu.dishes.filter(x => x.m === m && x.d < 0); });
+export function amount(it, s) {
+  if (!it.r) return it.g;
+  const step = it.u || (it.r === 'f' ? 1 : 5); return Math.max(step, Math.round(it.g * s[it.r] / step) * step);
+}
+const fitted = new WeakMap();
+// Busca los tres factores (proteína, hidratos, grasa) que acercan la media de la semana al objetivo t = { k, p, f }.
+export function fitMenu(menu, t) {
+  if (!fitted.has(menu)) fitted.set(menu, new Map());
+  const memo = fitted.get(menu), key = [t.k, t.p, t.f].join(); if (memo.has(key)) return memo.get(key);
+  const items = [0, 1, 2, 3, 4, 5, 6].flatMap(d => dishesOn(menu, d).flatMap(x => x.items)), V = ['k', 'p', 'c', 'f'], b = { '': [0, 0, 0, 0], p: [0, 0, 0, 0], c: [0, 0, 0, 0], f: [0, 0, 0, 0] };
+  for (const it of items) V.forEach((v, i) => { b[it.r][i] += it.food[v] * it.g / 700; });
+  const err = (k, p, f) => ((k - t.k) / 20) ** 2 + ((p - t.p) / 3) ** 2 + ((f - t.f) / 6) ** 2, at = (i, x, y, z) => b[''][i] + x * b.p[i] + y * b.c[i] + z * b.f[i];
+  let best = Infinity, s = { p: 1, c: 1, f: 1 };
+  for (let x = .5; x < 1.61; x += .02) for (let y = .3; y < 1.71; y += .02) for (let z = .3; z < 1.71; z += .05) { const e = err(at(0, x, y, z), at(1, x, y, z), at(3, x, y, z)); if (e < best) { best = e; s = { p: x, c: y, f: z }; } }
+  // Ajuste fino con las cantidades ya redondeadas.
+  const mean = q => { const o = { k: 0, p: 0, c: 0, f: 0 }; for (const it of items) { const g = amount(it, q); for (const v of V) o[v] += it.food[v] * g / 700; } return o; };
+  let avg = mean(s); best = err(avg.k, avg.p, avg.f); const s0 = s;
+  for (let i = -3; i <= 3; i++) for (let j = -5; j <= 5; j++) { const q = { p: s0.p + i * .02, c: s0.c + j * .02, f: s0.f }, a = mean(q), e = err(a.k, a.p, a.f); if (e < best) { best = e; s = q; avg = a; } }
+  const r = { s, avg, ok: Math.abs(avg.k - t.k) <= t.k * .04 && avg.p >= t.p * .92 }; memo.set(key, r); return r;
+}
+// Platos de una persona en una fecha, con sus gramos y totales.
+export function menuDay(menu, plan, date) {
+  const p = phaseAt(plan, date), fit = fitMenu(menu, p), dishes = dishesOn(menu, weekday(date)).map(x => { const items = x.items.map(it => { const g = amount(it, fit.s); return { ...it, g, ...portion(it.food, g) }; }); return { ...x, items, total: total(items) }; });
+  return { goal: p, fit, dishes, total: total(dishes.map(x => x.total)) };
+}
+// Compra de `days` días para todos los planes: [{ food, u, g }] por orden alfabético.
+export function shopping(menu, plans, from, days = 7) {
+  const m = new Map();
+  for (let i = 0; i < days; i++) for (const plan of plans) for (const x of menuDay(menu, plan, addDays(from, i)).dishes) for (const it of x.items) { const o = m.get(it.food.id) || { food: it.food, u: it.u, g: 0 }; o.g += it.g; m.set(it.food.id, o); }
+  return [...m.values()].sort((a, b) => a.food.n.localeCompare(b.food.n, 'es'));
+}
+const planOnly = (x, min) => { const N = (v, hi) => { const n = Number(v); return n >= 0 && n <= hi ? n : 0; }, a = Array.isArray(x?.phases) ? x.phases.slice(0, 12) : [];
+  return isDate(x?.start) && a.length ? { start: x.start, phases: a.map(p => ({ w: Math.min(52, Math.max(1, Math.round(N(p?.w, 52)))), k: Math.max(min, N(p?.k, 6000)), p: N(p?.p, 500), c: N(p?.c, 1500), f: N(p?.f, 500) })) } : null; };
+const cleanPerson = x => { const plan = planOnly(x?.plan, FLOOR.m), n = String(x?.n ?? '').trim().slice(0, 20); return plan && n ? { n, plan } : null; };
+function cleanMenu(x) {
+  if (!x || typeof x !== 'object' || !Array.isArray(x.dishes)) return null;
+  const T = (v, n) => String(v ?? '').slice(0, n), N = (v, hi) => { const n = Number(v); return n >= 0 && n <= hi ? n : 0; };
+  const dishes = x.dishes.slice(0, 60).map(q => ({ d: isInt(q?.d, 6) ? q.d : -1, m: isInt(q?.m, 3) ? q.m : 3, n: T(q?.n, 60), note: T(q?.note, 600), items: (Array.isArray(q?.items) ? q.items : []).slice(0, 30).map(i => ({
+    food: { id: T(i?.food?.id, 40).replace(/[^\w-]/g, ''), n: T(i?.food?.n, 90), b: T(i?.food?.b, 40), k: N(i?.food?.k, 902), p: N(i?.food?.p, 100), c: N(i?.food?.c, 100), f: N(i?.food?.f, 100), s: N(i?.food?.s, 2000) },
+    g: N(i?.g, 3000), r: ['p', 'c', 'f'].includes(i?.r) ? i.r : '', u: N(i?.u, 2000) })).filter(i => i.food.id && i.g) })).filter(q => q.items.length);
+  return dishes.length ? { n: T(x.n, 60) || 'Menú', dishes } : null;
+}
+// Lee lo que se pega o se abre: un menú (del chat o de otro móvil) o el objetivo de otra persona. `foods` son los alimentos conocidos.
+export function readShared(text, foods) {
+  let x; const a = text.indexOf('{'), b = text.lastIndexOf('}');
+  try { x = JSON.parse(text.slice(a, b + 1)); } catch { throw new Error('No se puede leer. Copia el texto entero, desde la primera { hasta la última }.'); }
+  if (x.macros === 'persona') { const person = cleanPerson(x); if (!person) throw new Error('A ese objetivo le faltan datos.'); return { person }; }
+  if (x.macros !== 'menu' || !Array.isArray(x.platos)) throw new Error('Eso no es un menú ni un objetivo de esta app.');
+  const find = n => { const q = flat(n); return foods.find(f => flat(f.n) === q) || (h => h.length === 1 ? h[0] : null)(foods.filter(f => flat(f.n).startsWith(q))); };
+  const dishes = x.platos.map(q => {
+    const where = String(q?.nombre || 'plato sin nombre').slice(0, 60), d = flat(q?.dia || 'todos'), m = SLOTS.indexOf(flat(q?.comida));
+    if (m < 0) throw new Error(`«${where}»: la comida tiene que ser desayuno, comida, merienda o cena.`);
+    if (d !== 'todos' && !DAYS.includes(d)) throw new Error(`«${where}»: no entiendo el día «${String(q.dia).slice(0, 20)}».`);
+    return { d: DAYS.indexOf(d), m, n: where, note: q.nota, items: (Array.isArray(q.ingredientes) ? q.ingredientes : []).map(i => {
+      const n = String(i?.alimento ?? '').slice(0, 90), own = [i?.kcal, i?.proteina, i?.hidratos, i?.grasa].map(Number), g = Number(i?.g), role = ROLES[flat(i?.ajuste || 'fijo')];
+      if (!(g > 0 && g <= 3000)) throw new Error(`«${where}»: revisa los gramos de «${n}».`);
+      if (role === undefined) throw new Error(`«${where}»: el ajuste de «${n}» tiene que ser proteina, hidratos, grasa o fijo.`);
+      let food = find(n);
+      if (!food) {
+        const [k, p, c, f] = own;
+        if (!own.every(v => v >= 0) || k > 902 || p + c + f > 101) throw new Error(`No conozco «${n}». Pide al chat que añada sus kcal, proteina, hidratos y grasa por 100 g.`);
+        food = { id: 'x' + flat(n).replace(/[^a-z0-9]+/g, '-').slice(0, 36), n, b: 'Menú', k, p, c, f, s: Number(i.pieza) || 0 };
+      }
+      return { food, g, r: role, u: Number(i.pieza) || 0 };
+    }) };
+  });
+  const menu = cleanMenu({ n: x.nombre, dishes }); if (!menu) throw new Error('El menú no tiene platos con ingredientes.');
+  const empty = [0, 1, 2, 3, 4, 5, 6].filter(d => !dishesOn(menu, d).length); return { menu, empty };
+}
+export const sharePerson = (n, plan) => JSON.stringify({ macros: 'persona', n, plan: planOnly(plan, 0) });
+export const shareMenu = menu => JSON.stringify({ macros: 'menu', nombre: menu.n, platos: menu.dishes.map(q => ({ dia: DAYS[q.d] || 'todos', comida: SLOTS[q.m], nombre: q.n, nota: q.note, ingredientes: q.items.map(i => ({ alimento: i.food.n, g: i.g, ajuste: Object.keys(ROLES).find(k => ROLES[k] === i.r), pieza: i.u, kcal: i.food.k, proteina: i.food.p, hidratos: i.food.c, grasa: i.food.f })) })) });
+// Instrucciones para que un chat devuelva el menú en el formato de arriba.
+export const menuPrompt = foods => `Pasa mi menú semanal a este formato JSON y responde solo con el JSON:
+{"macros":"menu","nombre":"Menú de enero","platos":[{"dia":"todos","comida":"desayuno","nombre":"Skyr con avena","nota":"Cómo se prepara","ingredientes":[{"alimento":"Skyr natural","g":250,"ajuste":"proteina"},{"alimento":"Plátano","g":110,"ajuste":"fijo","pieza":110}]}]}
+Reglas:
+- "dia": todos, lunes, martes, miercoles, jueves, viernes, sabado o domingo. "comida": desayuno, comida, merienda o cena.
+- "g": gramos en crudo para UNA sola persona adulta. La app calcula después los de cada uno.
+- "ajuste": proteina (carne, pescado, huevo, skyr), hidratos (arroz, pasta, pan, patata, avena), grasa (aceite, frutos secos) o fijo (verdura, fruta y lo que sea igual para todos).
+- "pieza": gramos de una unidad, solo si se usa entera (huevo 55, tortilla 60, plátano 110).
+- Separa cada plato en ingredientes, con el aceite incluido.
+- Usa estos nombres exactos si el alimento está en la lista: ${foods.map(f => f.n).join('; ')}.
+- Si no está, añade a ese ingrediente "kcal", "proteina", "hidratos" y "grasa" por 100 g.`;
+
 // Copia de seguridad: solo se aceptan campos conocidos y con el tipo correcto.
 export function clean(x) {
   if (!x || typeof x !== 'object' || x.v !== 1 || !x.plan) throw new Error('No es una copia de esta app.');
@@ -261,5 +353,7 @@ export function clean(x) {
   for (const f of Object.values(obj(x.foods))) { const c = food(obj(f)); if (c.id) o.foods[c.id] = c; }
   o.meals = arr(x.meals).map(m => ({ id: id(m.id), n: T(m.n, 60), items: arr(m.items).map(entry) }));
   o.backup = isDate(x.backup) ? x.backup : '';
+  o.name = T(x.name, 20); o.menu = cleanMenu(x.menu); o.family = arr(x.family).slice(0, 8).map(cleanPerson).filter(Boolean);
+  o.shop = { from: isDate(x.shop?.from) ? x.shop.from : '', ok: arr(x.shop?.ok).slice(0, 300).map(id) };
   return o;
 }

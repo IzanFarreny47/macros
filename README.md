@@ -5,6 +5,7 @@ PWA para contar calorías y macros por fases. Sin dependencias, sin cuentas y si
 - Cuestionario inicial: calcula un plan para perder, mantener o ganar peso entre dos fechas, según tu movimiento y tus horas de ejercicio. Compara varios déficits y dice cómo de realista es cada uno. Cada persona tiene su mínimo de kcal y cada móvil guarda lo suyo.
 - Escáner de códigos con `BarcodeDetector` (Chrome en Android) y datos de Open Food Facts.
 - Alimentos básicos incluidos, comidas guardadas y repetir el día anterior.
+- Menú semanal: se carga pegando el JSON que da un chat (sin API) y calcula las cantidades de cada persona, lo que hay que cocinar y la compra.
 - Media semanal de peso, gasto real estimado y ajuste de 100 o 150 kcal según tu evolución.
 - Funciona sin conexión, menos la búsqueda de productos nuevos.
 
@@ -24,7 +25,7 @@ El repositorio solo contiene código. Las comidas y los pesos no salen del móvi
 
 | Archivo | Qué hay |
 |---|---|
-| `logic.js` | Perfil, mínimos, fases, macros, ritmo de pérdida, consejos y validación de copias |
+| `logic.js` | Perfil, mínimos, fases, macros, ritmo de pérdida, consejos, menú y validación de copias |
 | `foods.js` | Alimentos básicos (valores aproximados) |
 | `app.js` | Pantallas, escáner y guardado |
 | `sw.js` | Uso sin conexión |
