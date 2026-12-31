@@ -150,6 +150,7 @@ test('lista de la compra', () => {
 test('compartir objetivo y guardar menú', () => {
   const { person } = L.readShared(L.sharePerson('Ana <b>', old().plan), BASIC); assert.equal(person.n, 'Ana <b>'); assert.deepEqual(Object.keys(person.plan.phases[0]), ['w', 'k', 'p', 'c', 'f']); assert.equal(L.phaseAt(person.plan, S).k, 2400);
   assert.throws(() => L.readShared('{"macros":"persona","n":"x"}', BASIC), /faltan/); assert.equal(L.readShared(L.sharePerson('x', goal(500, 50, 20)), BASIC).person.plan.phases[0].k, 1200);
+  assert.deepEqual(L.readShared(JSON.stringify(old()), BASIC), { backup: old() });
   const st = { ...old(), name: 'Yo', menu: readMenu(), family: [person], shop: { from: S, ok: ['b1'] } }; assert.deepEqual(L.clean(JSON.parse(JSON.stringify(st))), st);
   const before = old(); for (const k of ['name', 'menu', 'family', 'shop']) delete before[k]; assert.deepEqual(L.clean(before), old());
   assert.equal(L.clean({ ...st, menu: { dishes: 'x' } }).menu, null); assert.deepEqual(L.clean({ ...st, family: [{ n: 'z' }] }).family, []);

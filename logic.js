@@ -288,12 +288,13 @@ function cleanMenu(x) {
     g: N(i?.g, 3000), r: ['p', 'c', 'f'].includes(i?.r) ? i.r : '', u: N(i?.u, 2000) })).filter(i => i.food.id && i.g) })).filter(q => q.items.length);
   return dishes.length ? { n: T(x.n, 60) || 'Menú', dishes } : null;
 }
-// Lee lo que se pega o se abre: un menú (del chat o de otro móvil) o el objetivo de otra persona. `foods` son los alimentos conocidos.
+// Lee lo que se pega o se abre: un menú (del chat o de otro móvil), el objetivo de otra persona o una copia de seguridad. `foods` son los alimentos conocidos.
 export function readShared(text, foods) {
   let x; const a = text.indexOf('{'), b = text.lastIndexOf('}');
   try { x = JSON.parse(text.slice(a, b + 1)); } catch { throw new Error('No se puede leer. Copia el texto entero, desde la primera { hasta la última }.'); }
+  if (x.v === 1 && x.plan) return { backup: clean(x) };
   if (x.macros === 'persona') { const person = cleanPerson(x); if (!person) throw new Error('A ese objetivo le faltan datos.'); return { person }; }
-  if (x.macros !== 'menu' || !Array.isArray(x.platos)) throw new Error('Eso no es un menú ni un objetivo de esta app.');
+  if (x.macros !== 'menu' || !Array.isArray(x.platos)) throw new Error('Eso no es un menú, un objetivo ni una copia de esta app.');
   const find = n => { const q = flat(n); return foods.find(f => flat(f.n) === q) || (h => h.length === 1 ? h[0] : null)(foods.filter(f => flat(f.n).startsWith(q))); };
   const dishes = x.platos.map(q => {
     const where = String(q?.nombre || 'plato sin nombre').slice(0, 60), d = flat(q?.dia || 'todos'), m = SLOTS.indexOf(flat(q?.comida));

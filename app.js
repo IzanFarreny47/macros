@@ -228,7 +228,7 @@ function viewPeople() {
 function openPaste(title, help) {
   $('form').innerHTML = `${head(title, 'form')}<form class="dc" id="pp"><p>${help}</p><label>Texto<textarea id="pt" rows="6" autocomplete="off" spellcheck="false"></textarea></label><button class="main">Cargar</button><button type="button" id="pb">Abrir un archivo</button><input id="pfile" type="file" accept=".json,.txt,application/json,text/plain" hidden><p class="warn" id="perr" hidden></p></form>`;
   const fail = m => { $('perr').textContent = m; $('perr').hidden = false; };
-  const read = text => { try { const r = L.readShared(text, known()); $('form').close(); r.person ? addPerson(r.person) : gotMenu(r); } catch (e) { fail(e.message); } };
+  const read = text => { try { const r = L.readShared(text, known()); $('form').close(); receive(r); } catch (e) { fail(e.message); } };
   $('pp').onsubmit = e => { e.preventDefault(); read($('pt').value); }; $('pb').onclick = () => $('pfile').click();
   $('pfile').onchange = async e => { const f = e.target.files[0]; if (f) read(await f.text()); }; open('form');
 }
@@ -355,8 +355,14 @@ function exportData() {
   a.href = u; a.download = `macros-${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); render(); toast('Copia en Descargas. Súbela a Drive.');
 }
 async function importData(file) {
-  try { const x = L.clean(JSON.parse(await file.text())); ask(`La copia tiene ${Object.keys(x.days).length} días y ${Object.keys(x.weights).length} pesos. Sustituirá todo lo que hay ahora.`, () => { st = x; setup = false; save(); render(); toast('Copia restaurada'); }, 'Restaurar'); }
-  catch { toast('Ese archivo no es una copia válida'); }
+  try { const r = L.readShared(await file.text(), known()); if (setup && !r.backup) return toast('Primero rellena tus datos. Eso se carga luego en Menú.'); receive(r); }
+  catch (e) { toast(e.message); }
+}
+// Un menú, un objetivo o una copia se pueden cargar desde cualquier sitio: cada uno va adonde toca.
+const receive = r => r.backup ? askRestore(r.backup) : r.person ? addPerson(r.person) : gotMenu(r);
+function askRestore(x) {
+  const has = s => `${Object.keys(s.days).length} días de comidas y ${Object.keys(s.weights).length} pesos`;
+  ask(`Es una copia completa: trae un plan${x.menu ? ', un menú' : ''}, ${has(x)}. Sustituirá todo lo de este móvil, donde ahora hay ${has(st)}.`, () => { st = x; setup = false; save(); render(); toast('Copia restaurada'); }, 'Restaurar');
 }
 
 // ---------- Eventos ----------
